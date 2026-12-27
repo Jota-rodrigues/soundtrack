@@ -103,13 +103,13 @@ export function NewPlaylistModal({
 
           <div>
             <label className="block text-xs font-semibold text-[#8A8A93] mb-1.5">
-              Importar faixas em lote (opcional — 1 por linha)
+              Importar faixas em lote (links do Spotify ou &ldquo;Artista - Música&rdquo;, 1 por linha)
             </label>
             <textarea
               rows={4}
               value={importText}
               onChange={(e) => setImportText(e.target.value)}
-              placeholder={"7 Minutoz - Rap do Itachi\nAnirap - Sukuna\nM4rkim - Vilão do Cenário"}
+              placeholder={"https://open.spotify.com/track/...\n7 Minutoz - Rap do Itachi\nAnirap - Sukuna"}
               className="w-full px-3.5 py-2.5 rounded-[14px] bg-[#0A0A0C] ring-1 ring-white/[0.1] focus:ring-[#E11D48] text-sm text-[#F5F5F7] placeholder:text-[#8A8A93]/50 focus:outline-none"
             />
           </div>

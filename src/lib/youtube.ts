@@ -17,7 +17,10 @@ function parseDurationText(text: string): number {
   return parts[0] || 0;
 }
 
-function cleanTitleAndArtist(rawTitle: string, channelName: string): { title: string; artist: string } {
+function cleanTitleAndArtist(
+  rawTitle: string,
+  channelName: string
+): { title: string; artist: string } {
   const cleaned = rawTitle
     .replace(/\(Official\s*(Music\s*)?Video\)/gi, "")
     .replace(/\[Official\s*(Music\s*)?Video\]/gi, "")
@@ -40,25 +43,36 @@ function cleanTitleAndArtist(rawTitle: string, channelName: string): { title: st
   };
 }
 
-export async function searchYouTube(query: string, limit = 12): Promise<YouTubeSearchResult[]> {
+export async function searchYouTube(
+  query: string,
+  limit = 12
+): Promise<YouTubeSearchResult[]> {
   try {
-    const url = `https://www.youtube.com/results?search_query=${encodeURIComponent(query)}&sp=EgIQAQ%253D%253D`;
-    const res = await fetch(url, {
-      headers: {
-        "User-Agent":
-          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
-        "Accept-Language": "pt-BR,pt;q=0.9,en-US;q=0.8,en;q=0.7",
-      },
-      cache: "no-store",
-    });
+    const res = await fetch(
+      "https://www.youtube.com/youtubei/v1/search?prettyPrint=false",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          context: {
+            client: {
+              clientName: "WEB",
+              clientVersion: "2.20240726.00.00",
+              hl: "pt",
+              gl: "BR",
+            },
+          },
+          query,
+        }),
+        cache: "no-store",
+      }
+    );
 
-    const html = await res.text();
-    const match = html.match(/var ytInitialData = (\{.*?\});<\/script>/);
-    if (!match) return [];
-
-    const data = JSON.parse(match[1]);
+    if (!res.ok) return [];
+    const data = await res.json();
     const sections =
-      data?.contents?.twoColumnSearchResultsRenderer?.primaryContents?.sectionListRenderer?.contents ?? [];
+      data?.contents?.twoColumnSearchResultsRenderer?.primaryContents
+        ?.sectionListRenderer?.contents ?? [];
 
     const results: YouTubeSearchResult[] = [];
     for (const section of sections) {
@@ -71,7 +85,7 @@ export async function searchYouTube(query: string, limit = 12): Promise<YouTubeS
         const channelName = video?.ownerText?.runs?.[0]?.text ?? "";
         const durationText = video?.lengthText?.simpleText ?? "0:00";
         const durationSec = parseDurationText(durationText);
-        if (durationSec > 1800) continue; // skip >30min compilations
+        if (durationSec > 1800) continue;
 
         const { title, artist } = cleanTitleAndArtist(rawTitle, channelName);
         const coverUrl = `https://i.ytimg.com/vi/${video.videoId}/hqdefault.jpg`;
