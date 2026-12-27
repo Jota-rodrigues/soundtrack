@@ -1,7 +1,7 @@
 "use client";
 
 import React from "react";
-import { BarChart3, Heart, Home, Library, Plus, Search } from "lucide-react";
+import { BarChart3, Brain, Heart, Home, Library, Plus, Search } from "lucide-react";
 import { usePlayer } from "@/context/PlayerContext";
 import { SoundtrackLogo } from "./SoundtrackLogo";
 
@@ -9,6 +9,7 @@ export type AppView =
   | { type: "home" }
   | { type: "search" }
   | { type: "stats" }
+  | { type: "mental" }
   | { type: "liked" }
   | { type: "playlist"; id: string };
 
@@ -36,6 +37,7 @@ export function Sidebar({ activeView, onNavigate, onOpenNewPlaylist }: SidebarPr
     { key: "home", label: "Início", icon: Home, view: { type: "home" } },
     { key: "search", label: "Buscar", icon: Search, view: { type: "search" } },
     { key: "stats", label: "Estatísticas", icon: BarChart3, view: { type: "stats" } },
+    { key: "mental", label: "Espaço Mental", icon: Brain, view: { type: "mental" } },
   ];
 
   return (

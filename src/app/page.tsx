@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
-import { BarChart3, Home, Search } from "lucide-react";
+import { BarChart3, Brain, Home, Search } from "lucide-react";
 import { CustomCursor } from "@/components/CustomCursor";
 import { MainWorkspace } from "@/components/MainWorkspace";
 import { NewPlaylistModal } from "@/components/NewPlaylistModal";
@@ -69,6 +69,15 @@ function SoundTrackShell() {
         >
           <BarChart3 className="w-[18px] h-[18px]" />
           Stats
+        </button>
+        <button
+          onClick={() => mobileNav({ type: "mental" })}
+          className={`flex flex-col items-center gap-0.5 ${
+            activeView.type === "mental" ? "text-[#E11D48]" : "text-[#8A8A93]"
+          }`}
+        >
+          <Brain className="w-[18px] h-[18px]" />
+          Ideias
         </button>
       </nav>
 

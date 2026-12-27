@@ -16,6 +16,7 @@ import {
 import { usePlayer } from "@/context/PlayerContext";
 import type { TrackItem } from "@/lib/types";
 import { InteractiveWaveCanvas } from "./InteractiveWaveCanvas";
+import { MentalSpaceView } from "./MentalSpaceView";
 import type { AppView } from "./Sidebar";
 import { StatsView } from "./StatsView";
 import { TiltCover } from "./TiltCover";
@@ -134,29 +135,39 @@ export function MainWorkspace({
     setAddingTrackId(null);
   };
 
-  const openTrackInMode = (track: TrackItem, list: TrackItem[], mode: "video" | "lyrics") => {
+  const openTrackInMode = (
+    track: TrackItem,
+    list: TrackItem[],
+    mode: "video" | "lyrics",
+    sourceName?: string
+  ) => {
     if (currentTrack?.id !== track.id) {
-      playTrack(track, list, true);
+      playTrack(track, list, true, sourceName);
     } else {
       setIsNowPlayingOpen(true);
     }
     setStageMode(mode);
   };
 
-  const renderTrackRow = (track: TrackItem, list: TrackItem[], index: number) => {
+  const renderTrackRow = (
+    track: TrackItem,
+    list: TrackItem[],
+    index: number,
+    sourceName = "Catálogo"
+  ) => {
     const isCurrent = currentTrack?.id === track.id;
     return (
       <motion.div
-        key={track.id}
+        key={`${sourceName}-${track.id}-${index}`}
         initial={{ opacity: 0, y: 6 }}
         animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.22, delay: Math.min(index * 0.025, 0.2) }}
+        transition={{ duration: 0.22, delay: Math.min(index * 0.02, 0.16) }}
         className={`group flex items-center gap-3.5 px-3.5 py-2.5 rounded-[14px] transition-colors ${
           isCurrent ? "bg-white/[0.07]" : "hover:bg-white/[0.04]"
         }`}
       >
         <button
-          onClick={() => (isCurrent ? togglePlay() : playTrack(track, list))}
+          onClick={() => (isCurrent ? togglePlay() : playTrack(track, list, false, sourceName))}
           className="w-6 text-center text-[12px] font-medium text-[#8A8A93] group-hover:text-[#F5F5F7] tabular-nums shrink-0 cursor-pointer"
         >
           {isCurrent && isPlaying ? (
@@ -174,13 +185,13 @@ export function MainWorkspace({
         <img
           src={track.coverUrl}
           alt={track.title}
-          onClick={() => playTrack(track, list)}
+          onClick={() => playTrack(track, list, false, sourceName)}
           className="w-11 h-11 rounded-[10px] object-cover aspect-square shrink-0 cursor-pointer ring-1 ring-white/[0.09] shadow-sm"
         />
 
         <div
           className="min-w-0 flex-1 cursor-pointer"
-          onClick={() => playTrack(track, list)}
+          onClick={() => playTrack(track, list, false, sourceName)}
         >
           <div className="flex items-center gap-2">
             <p
@@ -290,7 +301,9 @@ export function MainWorkspace({
 
       {/* Main Content Scroll */}
       <div className="flex-1 overflow-y-auto px-6 sm:px-8 py-7">
-        {activeView.type === "stats" ? (
+        {activeView.type === "mental" ? (
+          <MentalSpaceView />
+        ) : activeView.type === "stats" ? (
           <StatsView />
         ) : activeView.type === "search" ? (
           <div className="space-y-9">
@@ -335,7 +348,7 @@ export function MainWorkspace({
                 </p>
               ) : (
                 <div className="divide-y divide-white/[0.04]">
-                  {searchResults.map((t, i) => renderTrackRow(t, searchResults, i))}
+                  {searchResults.map((t, i) => renderTrackRow(t, searchResults, i, "Busca"))}
                 </div>
               )}
             </div>
@@ -361,7 +374,7 @@ export function MainWorkspace({
             <div className="divide-y divide-white/[0.04]">
               {tracks
                 .filter((t) => t.isLiked)
-                .map((t, i, arr) => renderTrackRow(t, arr, i))}
+                .map((t, i, arr) => renderTrackRow(t, arr, i, "Músicas Curtidas"))}
             </div>
           </div>
         ) : activeView.type === "playlist" ? (
@@ -388,17 +401,17 @@ export function MainWorkspace({
                     )}
                     {pl.tracks[0] && (
                       <button
-                        onClick={() => playTrack(pl.tracks[0], pl.tracks)}
+                        onClick={() => playTrack(pl.tracks[0], pl.tracks, false, pl.name)}
                         className="mt-4 inline-flex items-center gap-2 px-5 py-2 rounded-full bg-[#E11D48] hover:bg-[#BE123C] text-xs font-semibold text-white shadow-[0_8px_24px_rgba(225,29,72,0.35)] transition-all cursor-pointer"
                       >
                         <Play className="w-3.5 h-3.5 fill-current" />
-                        Reproduzir
+                        Reproduzir ({pl.tracks.length} faixas)
                       </button>
                     )}
                   </div>
                 </div>
                 <div className="divide-y divide-white/[0.04]">
-                  {pl.tracks.map((t, i) => renderTrackRow(t, pl.tracks, i))}
+                  {pl.tracks.map((t, i) => renderTrackRow(t, pl.tracks, i, pl.name))}
                 </div>
               </div>
             );

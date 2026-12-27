@@ -1,0 +1,239 @@
+"use client";
+
+import React, { useEffect, useState } from "react";
+import { motion } from "framer-motion";
+import { Brain, CheckCircle2, GitBranch, Plus, Trash2 } from "lucide-react";
+import type { MentalNoteItem } from "@/lib/types";
+
+const STORAGE_KEY = "st_mental_space_v1";
+
+const DEFAULT_NOTES: MentalNoteItem[] = [
+  {
+    id: "branching-playlists-1",
+    title: "Ramificação de Playlist (Playlist Branching / Filtro Interno)",
+    tag: "Próxima Feature",
+    description:
+      "Permitir que uma única playlist principal possua ramificações (sub-filtros salvos) em vez de obrigar o usuário a manter duas playlists quase idênticas na biblioteca.",
+    example:
+      'Exemplo prático: A playlist "Play" (50 faixas) é a playlist "Raps" (93 faixas) com algumas músicas a menos. Com a Ramificação, existirá apenas "Raps" na biblioteca, com um seletor rápido de ramificação [Completa • Play] funcionando como um filtro inteligente.',
+    createdAt: "2026-12-27",
+  },
+];
+
+export function MentalSpaceView() {
+  const [notes, setNotes] = useState<MentalNoteItem[]>(DEFAULT_NOTES);
+  const [hydrated, setHydrated] = useState(false);
+  const [title, setTitle] = useState("");
+  const [description, setDescription] = useState("");
+  const [tag, setTag] = useState<MentalNoteItem["tag"]>("Ideia");
+  const [adding, setAdding] = useState(false);
+
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as MentalNoteItem[];
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          // Ensure the core Playlist Branching note is always present
+          const hasBranching = parsed.some((n) => n.id === "branching-playlists-1");
+          setNotes(hasBranching ? parsed : [DEFAULT_NOTES[0], ...parsed]);
+        }
+      }
+    } catch {
+      // ignore storage error
+    }
+    setHydrated(true);
+  }, []);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(notes));
+    } catch {
+      // ignore
+    }
+  }, [notes, hydrated]);
+
+  const handleAdd = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!title.trim()) return;
+    const item: MentalNoteItem = {
+      id: `note-${Date.now()}`,
+      title: title.trim(),
+      tag,
+      description: description.trim() || "Sem detalhes adicionais.",
+      createdAt: new Date().toISOString().slice(0, 10),
+    };
+    setNotes((prev) => [item, ...prev]);
+    setTitle("");
+    setDescription("");
+    setAdding(false);
+  };
+
+  const cycleTag = (id: string) => {
+    const order: MentalNoteItem["tag"][] = [
+      "Próxima Feature",
+      "Em Progresso",
+      "Ideia",
+      "Concluído",
+    ];
+    setNotes((prev) =>
+      prev.map((n) => {
+        if (n.id !== id) return n;
+        const next = order[(order.indexOf(n.tag) + 1) % order.length];
+        return { ...n, tag: next };
+      })
+    );
+  };
+
+  const removeNote = (id: string) => {
+    setNotes((prev) => prev.filter((n) => n.id !== id));
+  };
+
+  const tagStyle = (t: MentalNoteItem["tag"]) => {
+    switch (t) {
+      case "Próxima Feature":
+        return "bg-[#E11D48]/18 text-[#FB7185] ring-[#E11D48]/40";
+      case "Em Progresso":
+        return "bg-amber-500/15 text-amber-300 ring-amber-500/35";
+      case "Concluído":
+        return "bg-emerald-500/15 text-emerald-300 ring-emerald-500/35";
+      default:
+        return "bg-white/[0.07] text-[#F5F5F7]/80 ring-white/[0.12]";
+    }
+  };
+
+  return (
+    <div className="space-y-8 pb-8">
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <p className="text-[11px] uppercase tracking-[0.14em] font-semibold text-[#FB7185] flex items-center gap-1.5">
+            <Brain className="w-3.5 h-3.5" /> Lab & Roadmap
+          </p>
+          <h1 className="text-2xl md:text-3xl font-bold tracking-[-0.03em] text-[#F5F5F7] mt-1">
+            Espaço Mental
+          </h1>
+          <p className="text-xs text-[#8A8A93] mt-1 max-w-2xl">
+            Quadro vivo de pendências, conceitos e próximas features do Soundtrack (também sincronizado em{" "}
+            <code className="text-[#F5F5F7]">ESPACO-MENTAL.md</code> no repositório).
+          </p>
+        </div>
+
+        <button
+          onClick={() => setAdding((v) => !v)}
+          className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-[#E11D48] hover:bg-[#BE123C] text-xs font-semibold text-white shadow-[0_8px_24px_rgba(225,29,72,0.3)] transition-all cursor-pointer"
+        >
+          <Plus className="w-4 h-4" />
+          Nova Pendência
+        </button>
+      </div>
+
+      {adding && (
+        <motion.form
+          initial={{ opacity: 0, y: -8 }}
+          animate={{ opacity: 1, y: 0 }}
+          onSubmit={handleAdd}
+          className="p-5 rounded-[22px] bg-[#1A1A20]/80 ring-1 ring-white/[0.1] space-y-3.5"
+        >
+          <div className="flex flex-wrap gap-3">
+            <input
+              type="text"
+              required
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              placeholder="Título da feature ou pendência..."
+              className="flex-1 min-w-[220px] px-3.5 py-2 rounded-[12px] bg-[#0A0A0C] ring-1 ring-white/[0.1] focus:ring-[#E11D48] text-sm text-[#F5F5F7] focus:outline-none"
+            />
+            <select
+              value={tag}
+              onChange={(e) => setTag(e.target.value as MentalNoteItem["tag"])}
+              className="px-3.5 py-2 rounded-[12px] bg-[#0A0A0C] ring-1 ring-white/[0.1] text-xs font-semibold text-[#F5F5F7] focus:outline-none"
+            >
+              <option value="Próxima Feature">Próxima Feature</option>
+              <option value="Ideia">Ideia</option>
+              <option value="Em Progresso">Em Progresso</option>
+              <option value="Concluído">Concluído</option>
+            </select>
+          </div>
+          <textarea
+            rows={3}
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+            placeholder="Descreva como deve funcionar..."
+            className="w-full px-3.5 py-2 rounded-[12px] bg-[#0A0A0C] ring-1 ring-white/[0.1] focus:ring-[#E11D48] text-sm text-[#F5F5F7] focus:outline-none"
+          />
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setAdding(false)}
+              className="px-4 py-1.5 rounded-full text-xs bg-white/[0.08] text-[#F5F5F7] cursor-pointer"
+            >
+              Cancelar
+            </button>
+            <button
+              type="submit"
+              className="px-4 py-1.5 rounded-full text-xs font-semibold bg-[#E11D48] text-white cursor-pointer"
+            >
+              Salvar no Espaço Mental
+            </button>
+          </div>
+        </motion.form>
+      )}
+
+      <div className="grid grid-cols-1 gap-4">
+        {notes.map((note) => (
+          <motion.div
+            key={note.id}
+            layout
+            className="p-6 rounded-[22px] bg-[#1A1A20]/60 ring-1 ring-white/[0.09] hover:ring-white/[0.16] transition-all space-y-3"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5 flex-wrap">
+                <GitBranch className="w-4 h-4 text-[#E11D48] shrink-0" />
+                <h2 className="text-base sm:text-lg font-bold tracking-[-0.02em] text-[#F5F5F7]">
+                  {note.title}
+                </h2>
+                <button
+                  onClick={() => cycleTag(note.id)}
+                  title="Clique para alternar status"
+                  className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold ring-1 cursor-pointer ${tagStyle(
+                    note.tag
+                  )}`}
+                >
+                  {note.tag}
+                </button>
+              </div>
+
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  onClick={() => cycleTag(note.id)}
+                  title="Alternar status"
+                  className="p-1.5 rounded-lg text-[#8A8A93] hover:text-[#F5F5F7] hover:bg-white/[0.07] cursor-pointer"
+                >
+                  <CheckCircle2 className="w-4 h-4" />
+                </button>
+                {note.id !== "branching-playlists-1" && (
+                  <button
+                    onClick={() => removeNote(note.id)}
+                    title="Remover nota"
+                    className="p-1.5 rounded-lg text-[#8A8A93] hover:text-[#E11D48] hover:bg-white/[0.07] cursor-pointer"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <p className="text-sm text-[#F5F5F7]/85 leading-relaxed">{note.description}</p>
+
+            {note.example && (
+              <div className="p-3.5 rounded-[14px] bg-[#0A0A0C]/70 ring-1 ring-white/[0.07] text-xs text-[#8A8A93] leading-relaxed">
+                {note.example}
+              </div>
+            )}
+          </motion.div>
+        ))}
+      </div>
+    </div>
+  );
+}
