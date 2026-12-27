@@ -24,7 +24,12 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ lyrics: track.lyrics });
     }
 
-    const fetched = await fetchLyricsCascade(track.title, track.artist, track.lyricsUrl);
+    const fetched = await fetchLyricsCascade(
+      track.title,
+      track.artist,
+      track.lyricsUrl,
+      track.durationSec
+    );
     if (!fetched) {
       return NextResponse.json({ lyrics: null });
     }
