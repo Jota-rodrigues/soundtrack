@@ -1,10 +1,20 @@
 "use client";
 
-import React from "react";
+import React, { useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { ChevronDown, Columns2, Disc3, Heart, Mic2, PlaySquare } from "lucide-react";
+import {
+  ChevronDown,
+  Columns2,
+  Disc3,
+  Heart,
+  Mic2,
+  MoreHorizontal,
+  PlaySquare,
+} from "lucide-react";
 import { usePlayer } from "@/context/PlayerContext";
+import { useAmbientColor } from "@/lib/ambient-color";
 import { LyricsView } from "./LyricsView";
+import { TiltCover } from "./TiltCover";
 
 export function NowPlayingStage() {
   const {
@@ -20,6 +30,8 @@ export function NowPlayingStage() {
     ytHostRef,
   } = usePlayer();
 
+  const [lyricsEditorOpen, setLyricsEditorOpen] = useState(false);
+  const ambient = useAmbientColor(currentTrack?.coverUrl);
   const showVideo = isNowPlayingOpen && (stageMode === "video" || stageMode === "split");
 
   return (
@@ -29,13 +41,13 @@ export function NowPlayingStage() {
         className={
           showVideo
             ? stageMode === "split"
-              ? "fixed z-40 left-4 md:left-[264px] right-4 lg:right-[42%] top-[76px] bottom-[104px] flex items-center justify-center pointer-events-auto transition-all duration-300"
-              : "fixed z-40 left-4 md:left-[264px] right-4 xl:right-[336px] top-[76px] bottom-[104px] flex items-center justify-center pointer-events-auto transition-all duration-300"
+              ? "fixed z-40 left-4 md:left-[268px] right-4 lg:right-[43%] top-[78px] bottom-[112px] flex items-center justify-center pointer-events-auto transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]"
+              : "fixed z-40 left-4 md:left-[268px] right-4 xl:right-[332px] top-[78px] bottom-[112px] flex items-center justify-center pointer-events-auto transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]"
             : "fixed bottom-4 right-4 w-[220px] h-[124px] opacity-[0.002] pointer-events-none z-0 overflow-hidden"
         }
       >
         <div
-          className={`w-full max-w-4xl aspect-video rounded-2xl overflow-hidden bg-black shadow-2xl border border-white/10 transition-transform duration-300 ${
+          className={`w-full max-w-4xl aspect-video rounded-[22px] overflow-hidden bg-black shadow-[0_32px_80px_rgba(0,0,0,0.8)] ring-1 ring-white/[0.12] transition-transform duration-500 ${
             showVideo ? "scale-100 opacity-100" : "scale-100"
           }`}
         >
@@ -48,135 +60,155 @@ export function NowPlayingStage() {
         {isNowPlayingOpen && currentTrack && (
           <motion.div
             key="now-playing-stage"
-            initial={{ opacity: 0, y: 24 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: 24 }}
-            transition={{ duration: 0.28, ease: "easeOut" }}
-            className="absolute inset-0 z-30 flex flex-col overflow-hidden rounded-xl"
+            initial={{ opacity: 0, y: 20, scale: 0.99 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 20, scale: 0.99 }}
+            transition={{ type: "spring", stiffness: 280, damping: 28 }}
+            className="absolute inset-0 z-30 flex flex-col overflow-hidden rounded-[24px] ring-1 ring-white/[0.08] transition-[background] duration-700"
             style={{
               background:
                 stageMode === "lyrics"
-                  ? "linear-gradient(160deg, #5c1111 0%, #24090b 55%, #0E1116 100%)"
-                  : "radial-gradient(circle at 30% 20%, rgba(255,77,77,0.22) 0%, #16181f 48%, #0E1116 100%)",
+                  ? ambient.lyricsBg
+                  : `radial-gradient(circle at 35% 22%, ${ambient.glowColor} 0%, #111115 54%, #0A0A0C 100%)`,
             }}
           >
-            {/* Top Toolbar inside Canvas (mirrors Spotify's top-right icon strip) */}
-            <div className="flex items-center justify-between px-6 py-4 shrink-0 z-10">
+            {/* Clean Spotify-like Top Stage Bar */}
+            <div className="flex items-center justify-between px-6 sm:px-8 pt-5 pb-3 shrink-0 z-10">
               <div className="flex items-center gap-3 min-w-0">
                 <button
                   onClick={() => setIsNowPlayingOpen(false)}
                   title="Minimizar palco"
-                  className="p-2 rounded-full bg-black/35 hover:bg-white/15 text-white/80 hover:text-white transition-colors"
+                  className="p-2 rounded-full bg-white/[0.07] hover:bg-white/[0.14] text-white/85 hover:text-white transition-colors"
                 >
-                  <ChevronDown className="w-5 h-5" />
+                  <ChevronDown className="w-4 h-4" />
                 </button>
-                <div className="min-w-0">
-                  <p className="text-xs uppercase tracking-wider text-white/55 font-semibold">
-                    {currentTrack.album || currentTrack.genre}
-                  </p>
-                  <h2 className="text-sm font-bold text-white truncate">
-                    {currentTrack.title}
-                  </h2>
-                </div>
+                <span className="text-base font-bold tracking-[-0.02em] text-white truncate">
+                  {currentTrack.album || currentTrack.genre}
+                </span>
               </div>
 
-              {/* Mode Switcher Bar (Capa | Videoclipe [red highlight] | Clipe+Letra | Letra) */}
-              <div className="flex items-center gap-1.5 bg-black/40 backdrop-blur-md p-1.5 rounded-full border border-white/10">
+              {/* Top-Right Mode Icons (matching user's Spotify screenshots) */}
+              <div className="flex items-center gap-1.5 bg-black/25 backdrop-blur-xl px-2 py-1.5 rounded-full ring-1 ring-white/[0.09]">
                 <button
                   onClick={() => setStageMode("cover")}
-                  title="Capa da música"
-                  className={`p-2 rounded-full transition-all ${
+                  title="Capa do álbum"
+                  className={`relative p-2 rounded-full transition-colors ${
                     stageMode === "cover"
-                      ? "bg-white/20 text-white"
-                      : "text-white/60 hover:text-white hover:bg-white/10"
+                      ? "text-white bg-white/[0.14]"
+                      : "text-white/60 hover:text-white"
                   }`}
                 >
-                  <Disc3 className="w-4 h-4" />
+                  <Disc3 className="w-[18px] h-[18px]" />
                 </button>
 
-                {/* Highlighted Videoclipe button (red rectangle feature from user's screenshot) */}
                 <button
                   onClick={toggleVideoMode}
-                  title="Videoclipe completo (Tecla V)"
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold transition-all ${
+                  title="Videoclipe no palco (Tecla V)"
+                  className={`relative inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold transition-all ${
                     stageMode === "video"
-                      ? "bg-[#FF4D4D] text-white shadow-lg shadow-[#FF4D4D]/30"
-                      : "text-white/80 hover:text-white hover:bg-white/10 border border-[#FF4D4D]/50"
+                      ? "bg-[#E11D48] text-white shadow-[0_4px_18px_rgba(225,29,72,0.45)]"
+                      : "text-white/80 hover:text-white hover:bg-white/[0.08] ring-1 ring-[#E11D48]/50"
                   }`}
                 >
-                  <PlaySquare className="w-4 h-4" />
+                  <PlaySquare className="w-[17px] h-[17px]" />
                   <span className="hidden sm:inline">Videoclipe</span>
                 </button>
 
                 <button
                   onClick={toggleSplitMode}
-                  title="Videoclipe + Letra lado a lado (Tecla S)"
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-xs font-semibold transition-all ${
+                  title="Palco dividido: Clipe + Letra (Tecla S)"
+                  className={`relative inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-xs font-semibold transition-all ${
                     stageMode === "split"
-                      ? "bg-[#FF4D4D] text-white shadow-lg shadow-[#FF4D4D]/30"
-                      : "text-white/65 hover:text-white hover:bg-white/10"
+                      ? "bg-white/[0.16] text-white"
+                      : "text-white/65 hover:text-white hover:bg-white/[0.08]"
                   }`}
                 >
-                  <Columns2 className="w-4 h-4" />
+                  <Columns2 className="w-[17px] h-[17px]" />
                   <span className="hidden md:inline">Clipe + Letra</span>
                 </button>
 
                 <button
                   onClick={toggleLyricsMode}
-                  title="Ver Letra (Tecla L)"
-                  className={`p-2 rounded-full transition-all ${
+                  title="Letra da música (Tecla L)"
+                  className={`relative p-2 rounded-full transition-colors ${
                     stageMode === "lyrics"
-                      ? "bg-[#FF4D4D] text-white shadow-lg shadow-[#FF4D4D]/30"
-                      : "text-white/60 hover:text-white hover:bg-white/10"
+                      ? "text-white bg-white/[0.14]"
+                      : "text-white/60 hover:text-white"
                   }`}
                 >
-                  <Mic2 className="w-4 h-4" />
+                  <Mic2 className="w-[18px] h-[18px]" />
+                  {(stageMode === "lyrics" || stageMode === "split") && (
+                    <span className="absolute -bottom-0.5 left-1/2 -translate-x-1/2 w-1 h-1 rounded-full bg-[#E11D48]" />
+                  )}
                 </button>
+
+                {(stageMode === "lyrics" || stageMode === "split") && (
+                  <>
+                    <span className="w-px h-4 bg-white/15 mx-1" />
+                    <button
+                      onClick={() => setLyricsEditorOpen((v) => !v)}
+                      title="Vincular ou corrigir letra"
+                      className={`p-2 rounded-full transition-colors ${
+                        lyricsEditorOpen
+                          ? "text-white bg-white/[0.16]"
+                          : "text-white/60 hover:text-white"
+                      }`}
+                    >
+                      <MoreHorizontal className="w-[18px] h-[18px]" />
+                    </button>
+                  </>
+                )}
               </div>
             </div>
 
-            {/* Main Stage Area */}
-            <div className="flex-1 min-h-0 px-6 pb-6 flex items-center justify-center relative">
+            {/* Stage Body with 3D / spring transitions */}
+            <div
+              className="flex-1 min-h-0 px-6 pb-6 flex items-center justify-center relative"
+              style={{ perspective: 1200 }}
+            >
               <AnimatePresence mode="wait">
                 {stageMode === "cover" && (
                   <motion.div
                     key="mode-cover"
-                    initial={{ opacity: 0, scale: 0.94 }}
-                    animate={{ opacity: 1, scale: 1 }}
-                    exit={{ opacity: 0, scale: 0.94 }}
-                    transition={{ duration: 0.25 }}
+                    initial={{ opacity: 0, rotateY: -12, scale: 0.94 }}
+                    animate={{ opacity: 1, rotateY: 0, scale: 1 }}
+                    exit={{ opacity: 0, rotateY: 12, scale: 0.94 }}
+                    transition={{ type: "spring", stiffness: 260, damping: 26 }}
                     className="flex flex-col items-center text-center max-w-md w-full"
                   >
-                    <div className="relative w-64 h-64 sm:w-80 sm:h-80 rounded-2xl overflow-hidden shadow-2xl border border-white/10 group">
-                      <img
-                        src={currentTrack.coverUrl}
-                        alt={currentTrack.title}
-                        className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
-                      />
+                    <TiltCover
+                      src={currentTrack.coverUrl}
+                      alt={currentTrack.title}
+                      reflection
+                      className="w-64 h-64 sm:w-[330px] sm:h-[330px] rounded-[22px] group"
+                    >
                       <button
                         onClick={toggleVideoMode}
-                        className="absolute bottom-3 right-3 px-3 py-1.5 rounded-full bg-black/75 backdrop-blur-md text-xs font-semibold text-white border border-white/15 hover:bg-[#FF4D4D] hover:border-[#FF4D4D] transition-colors inline-flex items-center gap-1.5"
+                        className="absolute bottom-3.5 right-3.5 px-3.5 py-1.5 rounded-full bg-black/70 backdrop-blur-xl text-xs font-semibold text-white ring-1 ring-white/15 hover:bg-[#E11D48] hover:ring-[#E11D48] transition-all inline-flex items-center gap-1.5"
                       >
                         <PlaySquare className="w-3.5 h-3.5" />
-                        Ver Videoclipe
+                        Videoclipe
                       </button>
-                    </div>
-                    <div className="mt-6 flex items-center gap-3">
-                      <div>
-                        <h1 className="text-2xl font-bold text-white leading-tight">
+                    </TiltCover>
+
+                    <div className="mt-10 flex items-center gap-3 max-w-full">
+                      <div className="min-w-0">
+                        <h1 className="text-2xl sm:text-[26px] font-bold tracking-[-0.03em] text-[#F5F5F7] leading-tight truncate">
                           {currentTrack.title}
                         </h1>
-                        <p className="text-base text-white/65 mt-1">{currentTrack.artist}</p>
+                        <p className="text-[15px] text-[#8A8A93] mt-1 truncate">
+                          {currentTrack.artist}
+                        </p>
                       </div>
                       <button
                         onClick={() => toggleLike(currentTrack.id)}
-                        className="p-2 rounded-full hover:bg-white/10 transition-colors"
+                        className="p-2 rounded-full hover:bg-white/10 transition-transform active:scale-125 shrink-0"
                       >
                         <Heart
                           className={`w-5 h-5 ${
                             currentTrack.isLiked
-                              ? "fill-[#FF4D4D] text-[#FF4D4D]"
-                              : "text-white/60"
+                              ? "fill-[#E11D48] text-[#E11D48]"
+                              : "text-white/50 hover:text-white"
                           }`}
                         />
                       </button>
@@ -187,28 +219,37 @@ export function NowPlayingStage() {
                 {stageMode === "lyrics" && (
                   <motion.div
                     key="mode-lyrics"
-                    initial={{ opacity: 0, y: 16 }}
+                    initial={{ opacity: 0, y: 18 }}
                     animate={{ opacity: 1, y: 0 }}
-                    exit={{ opacity: 0, y: -16 }}
-                    transition={{ duration: 0.25 }}
-                    className="w-full max-w-3xl h-full"
+                    exit={{ opacity: 0, y: -18 }}
+                    transition={{ type: "spring", stiffness: 280, damping: 28 }}
+                    className="w-full h-full"
                   >
-                    <LyricsView />
+                    <LyricsView
+                      showEditor={lyricsEditorOpen}
+                      onCloseEditor={() => setLyricsEditorOpen(false)}
+                    />
                   </motion.div>
                 )}
 
                 {stageMode === "split" && (
                   <motion.div
                     key="mode-split"
-                    initial={{ opacity: 0, x: 20 }}
+                    initial={{ opacity: 0, x: 24 }}
                     animate={{ opacity: 1, x: 0 }}
-                    exit={{ opacity: 0, x: 20 }}
-                    transition={{ duration: 0.25 }}
+                    exit={{ opacity: 0, x: 24 }}
+                    transition={{ type: "spring", stiffness: 280, damping: 28 }}
                     className="w-full h-full flex justify-end"
                   >
-                    {/* Right 40% reserved for readable lyrics while video plays on the left 60% */}
-                    <div className="w-full lg:w-[40%] h-full bg-[#0E1116]/75 backdrop-blur-xl rounded-2xl border border-white/10 p-5 shadow-2xl">
-                      <LyricsView compact />
+                    <div
+                      className="w-full lg:w-[41%] h-full rounded-[22px] ring-1 ring-white/[0.1] p-4 sm:p-6 shadow-2xl overflow-hidden transition-[background] duration-700"
+                      style={{ background: ambient.lyricsBg }}
+                    >
+                      <LyricsView
+                        compact
+                        showEditor={lyricsEditorOpen}
+                        onCloseEditor={() => setLyricsEditorOpen(false)}
+                      />
                     </div>
                   </motion.div>
                 )}
