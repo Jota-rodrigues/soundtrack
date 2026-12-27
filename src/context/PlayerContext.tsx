@@ -280,9 +280,13 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         setIsNowPlayingOpen(true);
       }
 
-      if (playerRef.current && playerReadyRef.current) {
-        playerRef.current.loadVideoById(track.youtubeId);
-        playerRef.current.playVideo();
+      if (playerRef.current && playerReadyRef.current && /^[a-zA-Z0-9_-]{11}$/.test(track.youtubeId)) {
+        try {
+          playerRef.current.loadVideoById(track.youtubeId);
+          playerRef.current.playVideo();
+        } catch {
+          // ignore transient YT widget error
+        }
       } else {
         pendingVideoIdRef.current = track.youtubeId;
       }
