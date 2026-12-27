@@ -3,12 +3,14 @@
 import React, { useState } from "react";
 import { BarChart3, Brain, Home, Search } from "lucide-react";
 import { CustomCursor } from "@/components/CustomCursor";
+import { DesktopTitleBar } from "@/components/DesktopTitleBar";
 import { MainWorkspace } from "@/components/MainWorkspace";
 import { NewPlaylistModal } from "@/components/NewPlaylistModal";
 import { NowPlayingStage } from "@/components/NowPlayingStage";
 import { PlayerBar } from "@/components/PlayerBar";
 import { QueuePanel } from "@/components/QueuePanel";
 import { Sidebar, type AppView } from "@/components/Sidebar";
+import { TrackContextMenu } from "@/components/TrackContextMenu";
 import { PlayerProvider, usePlayer } from "@/context/PlayerContext";
 
 function SoundTrackShell() {
@@ -24,6 +26,7 @@ function SoundTrackShell() {
   return (
     <div className="h-screen w-screen flex flex-col bg-[#0A0A0C] text-[#F5F5F7] overflow-hidden">
       <CustomCursor />
+      <DesktopTitleBar />
 
       {/* Main 3-Column Spotify-familiar Layout with Apple squircle spacing */}
       <div className="flex-1 flex gap-2.5 px-2.5 pt-2.5 pb-1.5 min-h-0 relative">
@@ -87,6 +90,8 @@ function SoundTrackShell() {
         open={newPlaylistOpen}
         onClose={() => setNewPlaylistOpen(false)}
       />
+
+      <TrackContextMenu />
     </div>
   );
 }

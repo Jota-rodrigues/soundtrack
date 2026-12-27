@@ -27,6 +27,7 @@ export function NowPlayingStage() {
     toggleLyricsMode,
     toggleSplitMode,
     toggleLike,
+    openTrackContextMenu,
     ytHostRef,
   } = usePlayer();
 
@@ -41,8 +42,8 @@ export function NowPlayingStage() {
         className={
           showVideo
             ? stageMode === "split"
-              ? "fixed z-40 left-4 md:left-[268px] right-4 lg:right-[43%] top-[78px] bottom-[112px] flex items-center justify-center pointer-events-auto transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]"
-              : "fixed z-40 left-4 md:left-[268px] right-4 xl:right-[332px] top-[78px] bottom-[112px] flex items-center justify-center pointer-events-auto transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]"
+              ? "fixed z-40 left-4 md:left-[268px] right-4 lg:right-[43%] top-[calc(78px+var(--st-titlebar-h,0px))] bottom-[112px] flex items-center justify-center pointer-events-auto transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]"
+              : "fixed z-40 left-4 md:left-[268px] right-4 xl:right-[332px] top-[calc(78px+var(--st-titlebar-h,0px))] bottom-[112px] flex items-center justify-center pointer-events-auto transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]"
             : "fixed bottom-4 right-4 w-[220px] h-[124px] opacity-[0.002] pointer-events-none z-0 overflow-hidden"
         }
       >
@@ -191,7 +192,10 @@ export function NowPlayingStage() {
                       </button>
                     </TiltCover>
 
-                    <div className="mt-10 flex items-center gap-3 max-w-full">
+                    <div
+                      onContextMenu={(e) => openTrackContextMenu(e, currentTrack)}
+                      className="mt-10 flex items-center gap-3 max-w-full"
+                    >
                       <div className="min-w-0">
                         <h1 className="text-2xl sm:text-[26px] font-bold tracking-[-0.03em] text-[#F5F5F7] leading-tight truncate">
                           {currentTrack.title}
