@@ -24,63 +24,63 @@ export function QueuePanel() {
   }
 
   return (
-    <aside className="hidden xl:flex flex-col w-[300px] bg-[#1F1F24]/70 rounded-xl border border-white/5 p-4 shrink-0 overflow-hidden">
-      <div className="flex items-center justify-between mb-4">
-        <div className="flex items-center gap-4 text-sm font-semibold">
+    <aside className="hidden xl:flex flex-col w-[304px] bg-[#141418]/80 backdrop-blur-xl rounded-[24px] ring-1 ring-white/[0.08] p-4 shrink-0 overflow-hidden">
+      <div className="flex items-center justify-between mb-4 px-1">
+        <div className="flex items-center gap-4 text-[13px] font-semibold">
           <button
             onClick={() => setTab("queue")}
-            className={`pb-1 border-b-2 transition-colors ${
+            className={`pb-1.5 border-b-2 transition-colors cursor-pointer ${
               tab === "queue"
-                ? "border-[#FF4D4D] text-white"
-                : "border-transparent text-white/50 hover:text-white"
+                ? "border-[#E11D48] text-[#F5F5F7]"
+                : "border-transparent text-[#8A8A93] hover:text-[#F5F5F7]"
             }`}
           >
             Fila
           </button>
           <button
             onClick={() => setTab("history")}
-            className={`pb-1 border-b-2 transition-colors ${
+            className={`pb-1.5 border-b-2 transition-colors cursor-pointer ${
               tab === "history"
-                ? "border-[#FF4D4D] text-white"
-                : "border-transparent text-white/50 hover:text-white"
+                ? "border-[#E11D48] text-[#F5F5F7]"
+                : "border-transparent text-[#8A8A93] hover:text-[#F5F5F7]"
             }`}
           >
-            Tocado recentemente
+            Recentes
           </button>
         </div>
         <button
           onClick={() => setIsQueueOpen(false)}
-          className="p-1 rounded-full text-white/50 hover:text-white hover:bg-white/10"
+          className="p-1.5 rounded-full text-[#8A8A93] hover:text-[#F5F5F7] hover:bg-white/[0.08] transition-colors cursor-pointer"
         >
           <X className="w-4 h-4" />
         </button>
       </div>
 
-      <div className="flex-1 overflow-y-auto space-y-5 pr-1">
+      <div className="flex-1 overflow-y-auto space-y-6 pr-1">
         {tab === "queue" ? (
           <>
             {currentTrack && (
               <div>
-                <p className="text-xs font-bold uppercase tracking-wider text-white/50 mb-2">
+                <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-[#8A8A93] mb-2 px-1">
                   Tocando agora
                 </p>
-                <div className="flex items-center gap-3 p-2 rounded-lg bg-white/5">
+                <div className="flex items-center gap-3 p-2.5 rounded-[14px] bg-white/[0.05] ring-1 ring-white/[0.07]">
                   <img
                     src={currentTrack.coverUrl}
                     alt={currentTrack.title}
-                    className="w-11 h-11 rounded object-cover shrink-0"
+                    className="w-11 h-11 rounded-[10px] object-cover aspect-square shrink-0 ring-1 ring-white/[0.1]"
                   />
                   <div className="min-w-0 flex-1">
-                    <p className="text-sm font-semibold text-[#FF4D4D] truncate">
+                    <p className="text-[13.5px] font-semibold text-[#E11D48] truncate">
                       {currentTrack.title}
                     </p>
-                    <p className="text-xs text-white/60 truncate">{currentTrack.artist}</p>
+                    <p className="text-[12px] text-[#8A8A93] truncate">{currentTrack.artist}</p>
                   </div>
                   {isPlaying && (
-                    <div className="flex items-end gap-0.5 h-4 shrink-0 pr-1">
-                      <span className="w-1 h-full bg-[#FF4D4D] rounded-full animate-eq-1" />
-                      <span className="w-1 h-full bg-[#FF4D4D] rounded-full animate-eq-2" />
-                      <span className="w-1 h-full bg-[#FF4D4D] rounded-full animate-eq-3" />
+                    <div className="flex items-end gap-[3px] h-3.5 shrink-0 pr-1">
+                      <span className="w-[2.5px] h-full bg-[#E11D48] rounded-full animate-eq-1" />
+                      <span className="w-[2.5px] h-full bg-[#E11D48] rounded-full animate-eq-2" />
+                      <span className="w-[2.5px] h-full bg-[#E11D48] rounded-full animate-eq-3" />
                     </div>
                   )}
                 </div>
@@ -88,29 +88,29 @@ export function QueuePanel() {
             )}
 
             <div>
-              <p className="text-xs font-bold uppercase tracking-wider text-white/50 mb-2">
-                Próximas da fila
+              <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-[#8A8A93] mb-2 px-1">
+                A seguir
               </p>
               {queue.length === 0 ? (
-                <p className="text-xs text-white/40 py-4">Nenhuma música na fila.</p>
+                <p className="text-xs text-[#8A8A93]/70 py-4 px-1">Nenhuma faixa na fila.</p>
               ) : (
-                <div className="space-y-1">
+                <div className="space-y-0.5">
                   {queue.map((track, idx) => (
                     <button
                       key={`${track.id}-${idx}`}
                       onClick={() => playTrack(track)}
-                      className="w-full flex items-center gap-3 p-2 rounded-lg hover:bg-white/10 transition-colors text-left group"
+                      className="w-full flex items-center gap-3 p-2 rounded-[12px] hover:bg-white/[0.05] transition-colors text-left group cursor-pointer"
                     >
                       <img
                         src={track.coverUrl}
                         alt={track.title}
-                        className="w-10 h-10 rounded object-cover shrink-0"
+                        className="w-10 h-10 rounded-[9px] object-cover aspect-square shrink-0 ring-1 ring-white/[0.08]"
                       />
                       <div className="min-w-0 flex-1">
-                        <p className="text-sm font-medium text-white truncate group-hover:text-[#FF8A8A]">
+                        <p className="text-[13.5px] font-medium text-[#F5F5F7] truncate group-hover:text-white">
                           {track.title}
                         </p>
-                        <p className="text-xs text-white/50 truncate">{track.artist}</p>
+                        <p className="text-[12px] text-[#8A8A93] truncate">{track.artist}</p>
                       </div>
                     </button>
                   ))}
@@ -119,24 +119,24 @@ export function QueuePanel() {
             </div>
           </>
         ) : (
-          <div className="space-y-1">
+          <div className="space-y-0.5">
             {history.length === 0 ? (
-              <p className="text-xs text-white/40 py-4">Seu histórico aparecerá aqui.</p>
+              <p className="text-xs text-[#8A8A93]/70 py-4 px-1">Seu histórico aparecerá aqui.</p>
             ) : (
               history.map((track, idx) => (
                 <button
                   key={`${track.id}-hist-${idx}`}
                   onClick={() => playTrack(track)}
-                  className="w-full flex items-center gap-3 p-2 rounded-lg hover:bg-white/10 transition-colors text-left"
+                  className="w-full flex items-center gap-3 p-2 rounded-[12px] hover:bg-white/[0.05] transition-colors text-left cursor-pointer"
                 >
                   <img
                     src={track.coverUrl}
                     alt={track.title}
-                    className="w-10 h-10 rounded object-cover shrink-0"
+                    className="w-10 h-10 rounded-[9px] object-cover aspect-square shrink-0 ring-1 ring-white/[0.08]"
                   />
                   <div className="min-w-0 flex-1">
-                    <p className="text-sm font-medium text-white truncate">{track.title}</p>
-                    <p className="text-xs text-white/50 truncate">{track.artist}</p>
+                    <p className="text-[13.5px] font-medium text-[#F5F5F7] truncate">{track.title}</p>
+                    <p className="text-[12px] text-[#8A8A93] truncate">{track.artist}</p>
                   </div>
                 </button>
               ))

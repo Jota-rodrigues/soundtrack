@@ -1,6 +1,7 @@
 "use client";
 
-import React from "react";
+import React, { useRef } from "react";
+import { motion, useMotionValue, useSpring } from "framer-motion";
 import {
   Columns2,
   Heart,
@@ -26,6 +27,58 @@ function formatTime(sec: number): string {
   const m = Math.floor(sec / 60);
   const s = Math.floor(sec % 60);
   return `${m}:${s.toString().padStart(2, "0")}`;
+}
+
+function MagneticPlayButton({
+  isPlaying,
+  isBuffering,
+  onClick,
+}: {
+  isPlaying: boolean;
+  isBuffering: boolean;
+  onClick: () => void;
+}) {
+  const ref = useRef<HTMLButtonElement | null>(null);
+  const x = useMotionValue(0);
+  const y = useMotionValue(0);
+  const sx = useSpring(x, { stiffness: 360, damping: 22 });
+  const sy = useSpring(y, { stiffness: 360, damping: 22 });
+
+  const onMove = (e: React.PointerEvent<HTMLButtonElement>) => {
+    const el = ref.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const dx = e.clientX - (rect.left + rect.width / 2);
+    const dy = e.clientY - (rect.top + rect.height / 2);
+    x.set(dx * 0.24);
+    y.set(dy * 0.24);
+  };
+
+  const onLeave = () => {
+    x.set(0);
+    y.set(0);
+  };
+
+  return (
+    <motion.button
+      ref={ref}
+      onClick={onClick}
+      onPointerMove={onMove}
+      onPointerLeave={onLeave}
+      whileTap={{ scale: 0.92 }}
+      style={{ x: sx, y: sy }}
+      title={isPlaying ? "Pausar (Espaço)" : "Tocar (Espaço)"}
+      className="w-10 h-10 rounded-full bg-[#F5F5F7] hover:bg-white text-[#0A0A0C] flex items-center justify-center shadow-[0_6px_22px_rgba(255,255,255,0.18)] transition-colors cursor-pointer"
+    >
+      {isBuffering ? (
+        <Loader2 className="w-[18px] h-[18px] animate-spin text-[#E11D48]" />
+      ) : isPlaying ? (
+        <Pause className="w-[18px] h-[18px] fill-current" />
+      ) : (
+        <Play className="w-[18px] h-[18px] fill-current ml-0.5" />
+      )}
+    </motion.button>
+  );
 }
 
 export function PlayerBar() {
@@ -61,202 +114,209 @@ export function PlayerBar() {
   const progress = duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0;
 
   return (
-    <footer className="h-[88px] bg-[#0E1116] border-t border-white/10 px-4 flex items-center justify-between gap-4 shrink-0 z-50">
-      {/* Left: Track info */}
-      <div className="flex items-center gap-3 w-[30%] min-w-[180px]">
-        {currentTrack ? (
-          <>
-            <button
-              onClick={() => setIsNowPlayingOpen(!isNowPlayingOpen)}
-              title="Abrir / Minimizar Palco"
-              className="relative w-14 h-14 rounded-lg overflow-hidden shrink-0 group border border-white/10"
-            >
-              <img
-                src={currentTrack.coverUrl}
-                alt={currentTrack.title}
-                className="w-full h-full object-cover group-hover:scale-105 transition-transform"
-              />
-            </button>
-            <div className="min-w-0">
+    <footer className="px-2.5 pb-2.5 pt-1 shrink-0 z-50">
+      <div className="h-[80px] rounded-[22px] bg-[#141418]/82 backdrop-blur-2xl ring-1 ring-white/[0.09] shadow-[0_20px_50px_rgba(0,0,0,0.72),inset_0_1px_0_0_rgba(255,255,255,0.07)] px-4 sm:px-6 flex items-center justify-between gap-4">
+        {/* Left: Track info & 1:1 Album Art */}
+        <div className="flex items-center gap-3.5 w-[30%] min-w-[170px]">
+          {currentTrack ? (
+            <>
               <button
-                onClick={() => setIsNowPlayingOpen(true)}
-                className="text-sm font-semibold text-white hover:underline truncate block text-left max-w-full"
+                onClick={() => setIsNowPlayingOpen(!isNowPlayingOpen)}
+                title="Abrir / Minimizar Palco"
+                className="relative w-[52px] h-[52px] rounded-[12px] overflow-hidden shrink-0 group ring-1 ring-white/[0.12] shadow-md cursor-pointer"
               >
-                {currentTrack.title}
+                <img
+                  src={currentTrack.coverUrl}
+                  alt={currentTrack.title}
+                  className="w-full h-full object-cover aspect-square group-hover:scale-105 transition-transform duration-300"
+                />
               </button>
-              <p className="text-xs text-[#6B7280] truncate">{currentTrack.artist}</p>
-            </div>
-            <button
-              onClick={() => toggleLike(currentTrack.id)}
-              title="Curtir"
-              className="p-1.5 rounded-full hover:bg-white/10 transition-transform active:scale-125 shrink-0"
-            >
-              <Heart
-                className={`w-4 h-4 ${
-                  currentTrack.isLiked ? "fill-[#FF4D4D] text-[#FF4D4D]" : "text-white/60 hover:text-white"
-                }`}
-              />
-            </button>
-          </>
-        ) : (
-          <div className="text-xs text-[#6B7280]">Escolha uma música para começar</div>
-        )}
-      </div>
-
-      {/* Center: Playback controls & scrubber */}
-      <div className="flex flex-col items-center gap-1.5 w-[40%] max-w-xl">
-        <div className="flex items-center gap-4">
-          <button
-            onClick={toggleShuffle}
-            title="Aleatório"
-            className={`p-1.5 rounded-full transition-colors ${
-              shuffle ? "text-[#FF4D4D]" : "text-white/60 hover:text-white"
-            }`}
-          >
-            <Shuffle className="w-4 h-4" />
-          </button>
-
-          <button
-            onClick={prevTrack}
-            title="Anterior"
-            className="p-1.5 text-white/80 hover:text-white transition-colors"
-          >
-            <SkipBack className="w-5 h-5 fill-current" />
-          </button>
-
-          <button
-            onClick={togglePlay}
-            title={isPlaying ? "Pausar (Espaço)" : "Tocar (Espaço)"}
-            className="w-10 h-10 rounded-full bg-[#FF4D4D] hover:bg-[#FF8A8A] text-white flex items-center justify-center shadow-lg shadow-[#FF4D4D]/25 transition-transform active:scale-95"
-          >
-            {isBuffering ? (
-              <Loader2 className="w-5 h-5 animate-spin" />
-            ) : isPlaying ? (
-              <Pause className="w-5 h-5 fill-current" />
-            ) : (
-              <Play className="w-5 h-5 fill-current ml-0.5" />
-            )}
-          </button>
-
-          <button
-            onClick={nextTrack}
-            title="Próxima"
-            className="p-1.5 text-white/80 hover:text-white transition-colors"
-          >
-            <SkipForward className="w-5 h-5 fill-current" />
-          </button>
-
-          <button
-            onClick={cycleRepeat}
-            title="Repetir"
-            className={`p-1.5 rounded-full transition-colors ${
-              repeat !== "off" ? "text-[#FF4D4D]" : "text-white/60 hover:text-white"
-            }`}
-          >
-            {repeat === "one" ? <Repeat1 className="w-4 h-4" /> : <Repeat className="w-4 h-4" />}
-          </button>
+              <div className="min-w-0">
+                <button
+                  onClick={() => setIsNowPlayingOpen(true)}
+                  className="text-[14px] font-semibold tracking-[-0.015em] text-[#F5F5F7] hover:text-white hover:underline truncate block text-left max-w-full cursor-pointer"
+                >
+                  {currentTrack.title}
+                </button>
+                <p className="text-[12px] text-[#8A8A93] truncate mt-0.5">
+                  {currentTrack.artist}
+                </p>
+              </div>
+              <button
+                onClick={() => toggleLike(currentTrack.id)}
+                title="Curtir"
+                className="p-1.5 rounded-full hover:bg-white/[0.08] transition-transform active:scale-125 shrink-0 cursor-pointer"
+              >
+                <Heart
+                  className={`w-4 h-4 transition-colors ${
+                    currentTrack.isLiked
+                      ? "fill-[#E11D48] text-[#E11D48]"
+                      : "text-[#8A8A93] hover:text-[#F5F5F7]"
+                  }`}
+                />
+              </button>
+            </>
+          ) : (
+            <div className="text-xs text-[#8A8A93]">Selecione uma faixa</div>
+          )}
         </div>
 
-        <div className="w-full flex items-center gap-2.5">
-          <span className="text-[11px] text-[#6B7280] w-9 text-right tabular-nums">
-            {formatTime(currentTime)}
-          </span>
-          <div className="relative flex-1 h-1.5 bg-white/15 rounded-full group cursor-pointer">
-            <div
-              className="h-full bg-[#FF4D4D] rounded-full transition-all duration-150"
-              style={{ width: `${progress}%` }}
+        {/* Center: Controls & Thin Crimson Scrubber */}
+        <div className="flex flex-col items-center gap-1.5 w-[40%] max-w-xl">
+          <div className="flex items-center gap-5">
+            <button
+              onClick={toggleShuffle}
+              title="Aleatório"
+              className={`relative p-1.5 rounded-full transition-colors cursor-pointer ${
+                shuffle ? "text-[#E11D48]" : "text-[#8A8A93] hover:text-[#F5F5F7]"
+              }`}
+            >
+              <Shuffle className="w-[15px] h-[15px]" />
+            </button>
+
+            <button
+              onClick={prevTrack}
+              title="Anterior"
+              className="p-1.5 text-[#F5F5F7]/80 hover:text-white transition-colors cursor-pointer"
+            >
+              <SkipBack className="w-[18px] h-[18px] fill-current" />
+            </button>
+
+            <MagneticPlayButton
+              isPlaying={isPlaying}
+              isBuffering={isBuffering}
+              onClick={togglePlay}
             />
+
+            <button
+              onClick={nextTrack}
+              title="Próxima"
+              className="p-1.5 text-[#F5F5F7]/80 hover:text-white transition-colors cursor-pointer"
+            >
+              <SkipForward className="w-[18px] h-[18px] fill-current" />
+            </button>
+
+            <button
+              onClick={cycleRepeat}
+              title="Repetir"
+              className={`relative p-1.5 rounded-full transition-colors cursor-pointer ${
+                repeat !== "off" ? "text-[#E11D48]" : "text-[#8A8A93] hover:text-[#F5F5F7]"
+              }`}
+            >
+              {repeat === "one" ? (
+                <Repeat1 className="w-[15px] h-[15px]" />
+              ) : (
+                <Repeat className="w-[15px] h-[15px]" />
+              )}
+            </button>
+          </div>
+
+          <div className="w-full flex items-center gap-3">
+            <span className="text-[11px] font-medium text-[#8A8A93] w-9 text-right tabular-nums">
+              {formatTime(currentTime)}
+            </span>
+            <div className="relative flex-1 h-[4px] hover:h-[6px] bg-white/[0.12] rounded-full group transition-all cursor-pointer">
+              <div
+                className="h-full bg-gradient-to-r from-[#E11D48] to-[#FB7185] rounded-full relative transition-[width] duration-150"
+                style={{ width: `${progress}%` }}
+              >
+                <span className="absolute right-0 top-1/2 -translate-y-1/2 w-2.5 h-2.5 rounded-full bg-white shadow-[0_0_8px_rgba(225,29,72,0.8)] opacity-0 group-hover:opacity-100 transition-opacity" />
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={duration || 100}
+                step={0.5}
+                value={currentTime}
+                onChange={(e) => seekTo(Number(e.target.value))}
+                className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+              />
+            </div>
+            <span className="text-[11px] font-medium text-[#8A8A93] w-9 tabular-nums">
+              {formatTime(duration)}
+            </span>
+          </div>
+        </div>
+
+        {/* Right: Stage Mode Toggles & Volume */}
+        <div className="flex items-center justify-end gap-1.5 w-[30%]">
+          <button
+            onClick={toggleLyricsMode}
+            title="Letra (L)"
+            className={`p-2 rounded-xl transition-all cursor-pointer ${
+              isNowPlayingOpen && (stageMode === "lyrics" || stageMode === "split")
+                ? "text-[#E11D48] bg-[#E11D48]/14"
+                : "text-[#8A8A93] hover:text-[#F5F5F7] hover:bg-white/[0.06]"
+            }`}
+          >
+            <Mic2 className="w-[17px] h-[17px]" />
+          </button>
+
+          <button
+            onClick={toggleVideoMode}
+            title="Videoclipe (V)"
+            className={`p-2 rounded-xl transition-all cursor-pointer ${
+              isNowPlayingOpen && (stageMode === "video" || stageMode === "split")
+                ? "text-[#E11D48] bg-[#E11D48]/14"
+                : "text-[#8A8A93] hover:text-[#F5F5F7] hover:bg-white/[0.06]"
+            }`}
+          >
+            <PlaySquare className="w-[17px] h-[17px]" />
+          </button>
+
+          <button
+            onClick={toggleSplitMode}
+            title="Palco dividido: Clipe + Letra (S)"
+            className={`hidden md:inline-flex p-2 rounded-xl transition-all cursor-pointer ${
+              isNowPlayingOpen && stageMode === "split"
+                ? "text-[#E11D48] bg-[#E11D48]/14"
+                : "text-[#8A8A93] hover:text-[#F5F5F7] hover:bg-white/[0.06]"
+            }`}
+          >
+            <Columns2 className="w-[17px] h-[17px]" />
+          </button>
+
+          <button
+            onClick={() => setIsQueueOpen(!isQueueOpen)}
+            title="Fila de reprodução"
+            className={`hidden lg:inline-flex p-2 rounded-xl transition-all cursor-pointer ${
+              isQueueOpen
+                ? "text-[#E11D48]"
+                : "text-[#8A8A93] hover:text-[#F5F5F7] hover:bg-white/[0.06]"
+            }`}
+          >
+            <ListMusic className="w-[17px] h-[17px]" />
+          </button>
+
+          <div className="hidden sm:flex items-center gap-2 ml-1">
+            <button
+              onClick={toggleMute}
+              className="p-1.5 text-[#8A8A93] hover:text-[#F5F5F7] transition-colors cursor-pointer"
+            >
+              {isMuted || volume === 0 ? (
+                <VolumeX className="w-[17px] h-[17px]" />
+              ) : (
+                <Volume2 className="w-[17px] h-[17px]" />
+              )}
+            </button>
             <input
               type="range"
               min={0}
-              max={duration || 100}
-              value={currentTime}
-              onChange={(e) => seekTo(Number(e.target.value))}
-              className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+              max={100}
+              value={isMuted ? 0 : volume}
+              onChange={(e) => setVolumeLevel(Number(e.target.value))}
+              className="w-20 h-1 accent-[#E11D48] cursor-pointer"
             />
           </div>
-          <span className="text-[11px] text-[#6B7280] w-9 tabular-nums">
-            {formatTime(duration)}
-          </span>
-        </div>
-      </div>
 
-      {/* Right: Lyrics, Video, Split, Queue, Volume */}
-      <div className="flex items-center justify-end gap-2 w-[30%]">
-        <button
-          onClick={toggleLyricsMode}
-          title="Letra (L)"
-          className={`p-2 rounded-lg transition-colors ${
-            isNowPlayingOpen && (stageMode === "lyrics" || stageMode === "split")
-              ? "text-[#FF4D4D] bg-[#FF4D4D]/15"
-              : "text-white/65 hover:text-white hover:bg-white/10"
-          }`}
-        >
-          <Mic2 className="w-4 h-4" />
-        </button>
-
-        <button
-          onClick={toggleVideoMode}
-          title="Videoclipe (V)"
-          className={`p-2 rounded-lg transition-colors ${
-            isNowPlayingOpen && (stageMode === "video" || stageMode === "split")
-              ? "text-[#FF4D4D] bg-[#FF4D4D]/15"
-              : "text-white/65 hover:text-white hover:bg-white/10"
-          }`}
-        >
-          <PlaySquare className="w-4 h-4" />
-        </button>
-
-        <button
-          onClick={toggleSplitMode}
-          title="Clipe + Letra juntos (S)"
-          className={`hidden md:inline-flex p-2 rounded-lg transition-colors ${
-            isNowPlayingOpen && stageMode === "split"
-              ? "text-[#FF4D4D] bg-[#FF4D4D]/15"
-              : "text-white/65 hover:text-white hover:bg-white/10"
-          }`}
-        >
-          <Columns2 className="w-4 h-4" />
-        </button>
-
-        <button
-          onClick={() => setIsQueueOpen(!isQueueOpen)}
-          title="Fila"
-          className={`hidden lg:inline-flex p-2 rounded-lg transition-colors ${
-            isQueueOpen ? "text-[#FF4D4D]" : "text-white/65 hover:text-white hover:bg-white/10"
-          }`}
-        >
-          <ListMusic className="w-4 h-4" />
-        </button>
-
-        <div className="hidden sm:flex items-center gap-1.5 ml-1">
           <button
-            onClick={toggleMute}
-            className="p-1.5 text-white/65 hover:text-white transition-colors"
+            onClick={() => setIsNowPlayingOpen(!isNowPlayingOpen)}
+            title="Expandir palco"
+            className="p-2 rounded-xl text-[#8A8A93] hover:text-[#F5F5F7] hover:bg-white/[0.06] transition-colors cursor-pointer"
           >
-            {isMuted || volume === 0 ? (
-              <VolumeX className="w-4 h-4" />
-            ) : (
-              <Volume2 className="w-4 h-4" />
-            )}
+            <Maximize2 className="w-[16px] h-[16px]" />
           </button>
-          <input
-            type="range"
-            min={0}
-            max={100}
-            value={isMuted ? 0 : volume}
-            onChange={(e) => setVolumeLevel(Number(e.target.value))}
-            className="w-20 accent-[#FF4D4D] cursor-pointer"
-          />
         </div>
-
-        <button
-          onClick={() => setIsNowPlayingOpen(!isNowPlayingOpen)}
-          title="Expandir palco"
-          className="p-2 rounded-lg text-white/65 hover:text-white hover:bg-white/10 transition-colors"
-        >
-          <Maximize2 className="w-4 h-4" />
-        </button>
       </div>
     </footer>
   );

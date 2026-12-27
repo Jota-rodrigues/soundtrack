@@ -1,11 +1,13 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { motion } from "framer-motion";
 import {
   Heart,
   ListPlus,
   Loader2,
+  Mic2,
+  Pause,
   Play,
   PlaySquare,
   Plus,
@@ -13,14 +15,36 @@ import {
 } from "lucide-react";
 import { usePlayer } from "@/context/PlayerContext";
 import type { TrackItem } from "@/lib/types";
+import { InteractiveWaveCanvas } from "./InteractiveWaveCanvas";
 import type { AppView } from "./Sidebar";
 import { StatsView } from "./StatsView";
+import { TiltCover } from "./TiltCover";
 
 const QUICK_GENRES = [
-  { label: "Rap de Anime", query: "rap de anime 7 minutoz m4rkim anirap", color: "from-[#FF4D4D] to-[#7f1d1d]" },
-  { label: "Geek / Nerd Hits", query: "player tauz vmz enygma rap", color: "from-[#D62828] to-[#1F1F24]" },
-  { label: "J-Pop & Openings", query: "kenshi yonezu yoasobi ali lost in paradise", color: "from-rose-500 to-slate-900" },
-  { label: "Trap BR", query: "matue teto wiu trap", color: "from-amber-600 to-zinc-900" },
+  {
+    label: "Rap de Anime",
+    subtitle: "7 Minutoz, M4rkim, Anirap",
+    query: "rap de anime 7 minutoz m4rkim anirap",
+    gradient: "from-[#E11D48]/35 via-[#7F1D1D]/25 to-[#141418]",
+  },
+  {
+    label: "Clássicos Geek",
+    subtitle: "Tauz, VMZ, Enygma",
+    query: "player tauz vmz enygma rap",
+    gradient: "from-[#9F1239]/35 via-[#450A0A]/30 to-[#141418]",
+  },
+  {
+    label: "J-Pop & Openings",
+    subtitle: "ALI, Kenshi Yonezu, YOASOBI",
+    query: "kenshi yonezu yoasobi ali lost in paradise",
+    gradient: "from-rose-500/25 via-zinc-900/60 to-[#141418]",
+  },
+  {
+    label: "Trap & Beats",
+    subtitle: "Matuê, Teto, WIU",
+    query: "matue teto wiu trap",
+    gradient: "from-neutral-700/35 via-neutral-900/60 to-[#141418]",
+  },
 ];
 
 function formatDuration(sec: number): string {
@@ -43,10 +67,13 @@ export function MainWorkspace({
     setPlaylists,
     currentTrack,
     isPlaying,
+    lyrics,
     playTrack,
+    togglePlay,
     addToQueue,
     toggleLike,
-    toggleVideoMode,
+    setStageMode,
+    setIsNowPlayingOpen,
   } = usePlayer();
 
   const [query, setQuery] = useState("");
@@ -55,12 +82,23 @@ export function MainWorkspace({
   const [addingTrackId, setAddingTrackId] = useState<string | null>(null);
   const [greeting, setGreeting] = useState("Bem-vindo");
 
-  React.useEffect(() => {
+  useEffect(() => {
     const h = new Date().getHours();
     if (h < 12) setGreeting("Bom dia");
     else if (h < 18) setGreeting("Boa tarde");
     else setGreeting("Boa noite");
   }, []);
+
+  const spotlightTrack = currentTrack ?? tracks[0] ?? null;
+
+  const lyricsSnippet = useMemo(() => {
+    if (!lyrics?.plainLyrics) return null;
+    const lines = lyrics.plainLyrics
+      .split("\n")
+      .map((l) => l.trim())
+      .filter(Boolean);
+    return lines.slice(0, 2).join(" • ");
+  }, [lyrics?.plainLyrics]);
 
   const runSearch = async (q: string) => {
     if (!q.trim()) return;
@@ -96,79 +134,86 @@ export function MainWorkspace({
     setAddingTrackId(null);
   };
 
+  const openTrackInMode = (track: TrackItem, list: TrackItem[], mode: "video" | "lyrics") => {
+    if (currentTrack?.id !== track.id) {
+      playTrack(track, list, true);
+    } else {
+      setIsNowPlayingOpen(true);
+    }
+    setStageMode(mode);
+  };
+
   const renderTrackRow = (track: TrackItem, list: TrackItem[], index: number) => {
     const isCurrent = currentTrack?.id === track.id;
     return (
-      <div
+      <motion.div
         key={track.id}
-        className={`group flex items-center gap-3 px-3 py-2 rounded-xl transition-colors ${
-          isCurrent ? "bg-white/10" : "hover:bg-white/5"
+        initial={{ opacity: 0, y: 6 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.22, delay: Math.min(index * 0.025, 0.2) }}
+        className={`group flex items-center gap-3.5 px-3.5 py-2.5 rounded-[14px] transition-colors ${
+          isCurrent ? "bg-white/[0.07]" : "hover:bg-white/[0.04]"
         }`}
       >
         <button
-          onClick={() => playTrack(track, list)}
-          className="w-7 text-center text-xs font-semibold text-white/50 group-hover:text-white shrink-0"
+          onClick={() => (isCurrent ? togglePlay() : playTrack(track, list))}
+          className="w-6 text-center text-[12px] font-medium text-[#8A8A93] group-hover:text-[#F5F5F7] tabular-nums shrink-0 cursor-pointer"
         >
           {isCurrent && isPlaying ? (
-            <span className="inline-flex items-end gap-0.5 h-3.5">
-              <span className="w-0.5 h-full bg-[#FF4D4D] animate-eq-1" />
-              <span className="w-0.5 h-full bg-[#FF4D4D] animate-eq-2" />
-              <span className="w-0.5 h-full bg-[#FF4D4D] animate-eq-3" />
+            <span className="inline-flex items-end gap-[2.5px] h-3.5">
+              <span className="w-[2.5px] h-full bg-[#E11D48] rounded-full animate-eq-1" />
+              <span className="w-[2.5px] h-full bg-[#E11D48] rounded-full animate-eq-2" />
+              <span className="w-[2.5px] h-full bg-[#E11D48] rounded-full animate-eq-3" />
             </span>
           ) : (
             <span className="group-hover:hidden">{index + 1}</span>
           )}
-          <Play className="w-3.5 h-3.5 hidden group-hover:inline fill-current text-[#FF4D4D]" />
+          <Play className="w-3.5 h-3.5 hidden group-hover:inline fill-current text-[#F5F5F7]" />
         </button>
 
         <img
           src={track.coverUrl}
           alt={track.title}
           onClick={() => playTrack(track, list)}
-          className="w-11 h-11 rounded-lg object-cover shrink-0 cursor-pointer"
+          className="w-11 h-11 rounded-[10px] object-cover aspect-square shrink-0 cursor-pointer ring-1 ring-white/[0.09] shadow-sm"
         />
 
-        <div className="min-w-0 flex-1 cursor-pointer" onClick={() => playTrack(track, list)}>
-          <p
-            className={`text-sm font-semibold truncate ${
-              isCurrent ? "text-[#FF4D4D]" : "text-white"
-            }`}
-          >
-            {track.title}
-          </p>
-          <p className="text-xs text-[#6B7280] truncate">
-            {track.artist} • <span className="text-white/45">{track.genre}</span>
+        <div
+          className="min-w-0 flex-1 cursor-pointer"
+          onClick={() => playTrack(track, list)}
+        >
+          <div className="flex items-center gap-2">
+            <p
+              className={`text-[14px] font-semibold tracking-[-0.012em] truncate ${
+                isCurrent ? "text-[#E11D48]" : "text-[#F5F5F7]"
+              }`}
+            >
+              {track.title}
+            </p>
+            <span className="text-[10px] font-semibold uppercase tracking-wider px-1.5 py-0.5 rounded-[5px] bg-white/[0.07] text-[#8A8A93] shrink-0">
+              MV
+            </span>
+          </div>
+          <p className="text-[12.5px] text-[#8A8A93] truncate mt-0.5">
+            {track.artist}
+            {track.album ? ` • ${track.album}` : ""}
           </p>
         </div>
 
+        {/* Clean Apple Music hover-revealed actions */}
         <div className="flex items-center gap-1 relative">
           <button
-            onClick={() => {
-              playTrack(track, list, true);
-              setTimeout(() => toggleVideoMode(), 50);
-            }}
-            title="Assistir videoclipe"
-            className="p-2 rounded-lg text-white/50 hover:text-[#FF4D4D] hover:bg-white/10 transition-colors"
+            onClick={() => openTrackInMode(track, list, "video")}
+            title="Abrir Videoclipe no Palco"
+            className="p-2 rounded-lg text-[#8A8A93] opacity-0 group-hover:opacity-100 hover:text-[#F5F5F7] hover:bg-white/[0.08] transition-all cursor-pointer"
           >
             <PlaySquare className="w-4 h-4" />
           </button>
 
           <button
-            onClick={() => toggleLike(track.id)}
-            title="Curtir"
-            className="p-2 rounded-lg hover:bg-white/10 transition-colors"
-          >
-            <Heart
-              className={`w-4 h-4 ${
-                track.isLiked ? "fill-[#FF4D4D] text-[#FF4D4D]" : "text-white/50 hover:text-white"
-              }`}
-            />
-          </button>
-
-          <button
             onClick={() => addToQueue(track)}
             title="Adicionar à fila"
-            className="p-2 rounded-lg text-white/50 hover:text-white hover:bg-white/10 transition-colors"
+            className="p-2 rounded-lg text-[#8A8A93] opacity-0 group-hover:opacity-100 hover:text-[#F5F5F7] hover:bg-white/[0.08] transition-all cursor-pointer"
           >
             <ListPlus className="w-4 h-4" />
           </button>
@@ -176,21 +221,37 @@ export function MainWorkspace({
           <button
             onClick={() => setAddingTrackId(addingTrackId === track.id ? null : track.id)}
             title="Adicionar à playlist"
-            className="p-2 rounded-lg text-white/50 hover:text-white hover:bg-white/10 transition-colors"
+            className="p-2 rounded-lg text-[#8A8A93] opacity-0 group-hover:opacity-100 hover:text-[#F5F5F7] hover:bg-white/[0.08] transition-all cursor-pointer"
           >
             <Plus className="w-4 h-4" />
           </button>
 
+          <button
+            onClick={() => toggleLike(track.id)}
+            title="Curtir"
+            className={`p-2 rounded-lg hover:bg-white/[0.08] transition-all cursor-pointer ${
+              track.isLiked ? "opacity-100" : "opacity-0 group-hover:opacity-100"
+            }`}
+          >
+            <Heart
+              className={`w-4 h-4 ${
+                track.isLiked
+                  ? "fill-[#E11D48] text-[#E11D48]"
+                  : "text-[#8A8A93] hover:text-[#F5F5F7]"
+              }`}
+            />
+          </button>
+
           {addingTrackId === track.id && (
-            <div className="absolute right-0 top-10 z-40 w-48 rounded-xl bg-[#0E1116] border border-white/15 shadow-2xl p-1.5">
-              <p className="text-[11px] text-white/50 px-2 py-1 font-semibold">
-                Adicionar à playlist:
+            <div className="absolute right-0 top-10 z-40 w-52 rounded-[16px] bg-[#141418]/95 backdrop-blur-2xl ring-1 ring-white/[0.12] shadow-2xl p-1.5">
+              <p className="text-[11px] text-[#8A8A93] px-2.5 py-1.5 font-semibold">
+                Salvar na playlist
               </p>
               {playlists.map((pl) => (
                 <button
                   key={pl.id}
                   onClick={() => handleAddToPlaylist(pl.id, track)}
-                  className="w-full text-left px-2.5 py-1.5 text-xs text-white hover:bg-[#FF4D4D] rounded-lg truncate transition-colors"
+                  className="w-full text-left px-2.5 py-2 text-xs font-medium text-[#F5F5F7] hover:bg-[#E11D48] rounded-[10px] truncate transition-colors cursor-pointer"
                 >
                   {pl.name}
                 </button>
@@ -199,44 +260,48 @@ export function MainWorkspace({
           )}
         </div>
 
-        <span className="text-xs text-[#6B7280] w-12 text-right tabular-nums hidden sm:block">
+        <span className="text-[12.5px] font-medium text-[#8A8A93] w-11 text-right tabular-nums hidden sm:block">
           {formatDuration(track.durationSec)}
         </span>
-      </div>
+      </motion.div>
     );
   };
 
   return (
-    <div className="flex-1 flex flex-col min-w-0 bg-[#1F1F24]/70 rounded-xl border border-white/5 overflow-hidden relative">
-      {/* Top Bar with Search */}
-      <header className="px-6 py-4 flex items-center justify-between gap-4 border-b border-white/5 bg-[#0E1116]/40 backdrop-blur-md shrink-0">
+    <div className="flex-1 flex flex-col min-w-0 bg-[#141418]/75 backdrop-blur-xl rounded-[24px] ring-1 ring-white/[0.08] overflow-hidden relative">
+      {/* Frosted Header Bar */}
+      <header className="px-6 sm:px-8 py-4 flex items-center justify-between gap-4 border-b border-white/[0.06] bg-[#0A0A0C]/35 backdrop-blur-xl shrink-0 z-10">
         <form onSubmit={handleSearchSubmit} className="flex-1 max-w-md relative">
-          <Search className="w-4 h-4 text-white/50 absolute left-3.5 top-1/2 -translate-y-1/2" />
+          <Search className="w-4 h-4 text-[#8A8A93] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="O que você quer ouvir ou assistir? (ex: 7 Minutoz Gojo)"
-            className="w-full pl-10 pr-4 py-2 rounded-full bg-[#0E1116] border border-white/10 text-sm text-white placeholder:text-white/40 focus:outline-none focus:border-[#FF4D4D] transition-colors"
+            placeholder="Buscar músicas, raps de anime, artistas..."
+            className="w-full pl-10 pr-4 py-2 rounded-full bg-white/[0.05] hover:bg-white/[0.07] focus:bg-[#0A0A0C] ring-1 ring-white/[0.09] focus:ring-[#E11D48]/70 text-[13.5px] text-[#F5F5F7] placeholder:text-[#8A8A93] focus:outline-none transition-all"
           />
         </form>
 
-        <div className="flex items-center gap-2">
-          <span className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#FF4D4D]/15 text-[#FF4D4D] text-xs font-semibold">
-            Music • Lyrics • Videos
-          </span>
+        <div className="hidden sm:flex items-center gap-2 text-[12px] font-medium text-[#8A8A93]">
+          <span className="w-1.5 h-1.5 rounded-full bg-[#E11D48]" />
+          <span>{greeting}</span>
         </div>
       </header>
 
-      {/* Scrollable Content */}
-      <div className="flex-1 overflow-y-auto p-6">
+      {/* Main Content Scroll */}
+      <div className="flex-1 overflow-y-auto px-6 sm:px-8 py-7">
         {activeView.type === "stats" ? (
           <StatsView />
         ) : activeView.type === "search" ? (
-          <div className="space-y-6">
+          <div className="space-y-9">
             <div>
-              <h1 className="text-2xl font-bold text-white mb-4">Explorar Gêneros</h1>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <p className="text-[11px] uppercase tracking-[0.14em] font-semibold text-[#8A8A93] mb-1">
+                Explorar
+              </p>
+              <h1 className="text-2xl font-bold tracking-[-0.03em] text-[#F5F5F7] mb-4">
+                Categorias & Cenas
+              </h1>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
                 {QUICK_GENRES.map((g) => (
                   <button
                     key={g.label}
@@ -244,49 +309,56 @@ export function MainWorkspace({
                       setQuery(g.query);
                       runSearch(g.query);
                     }}
-                    className={`p-4 rounded-xl bg-gradient-to-br ${g.color} text-left font-bold text-white hover:scale-[1.02] transition-transform shadow-lg`}
+                    className={`p-5 rounded-[20px] bg-gradient-to-br ${g.gradient} ring-1 ring-white/[0.09] hover:ring-white/[0.18] text-left transition-all hover:-translate-y-0.5 cursor-pointer shadow-lg`}
                   >
-                    {g.label}
+                    <p className="text-base font-bold tracking-[-0.02em] text-[#F5F5F7]">
+                      {g.label}
+                    </p>
+                    <p className="text-xs text-[#8A8A93] mt-1">{g.subtitle}</p>
                   </button>
                 ))}
               </div>
             </div>
 
             <div>
-              <h2 className="text-lg font-bold text-white mb-3">
-                {searching ? "Buscando no YouTube..." : "Resultados"}
+              <h2 className="text-lg font-bold tracking-[-0.02em] text-[#F5F5F7] mb-3">
+                {searching ? "Buscando catálogo e capas de álbum..." : "Resultados"}
               </h2>
               {searching ? (
-                <div className="flex items-center gap-2 text-white/60 py-8">
-                  <Loader2 className="w-5 h-5 animate-spin text-[#FF4D4D]" />
-                  Buscando músicas e videoclipes...
+                <div className="flex items-center gap-2.5 text-[#8A8A93] py-10">
+                  <Loader2 className="w-5 h-5 animate-spin text-[#E11D48]" />
+                  <span className="text-sm">Sincronizando faixas, videoclipes e capas 1:1...</span>
                 </div>
               ) : searchResults.length === 0 ? (
-                <p className="text-sm text-white/50">
-                  Digite o nome da música, anime ou artista acima para buscar no YouTube.
+                <p className="text-sm text-[#8A8A93]">
+                  Pesquise qualquer música, anime ou artista acima.
                 </p>
               ) : (
-                <div className="space-y-1">
+                <div className="divide-y divide-white/[0.04]">
                   {searchResults.map((t, i) => renderTrackRow(t, searchResults, i))}
                 </div>
               )}
             </div>
           </div>
         ) : activeView.type === "liked" ? (
-          <div className="space-y-6">
-            <div className="flex items-end gap-5 p-6 rounded-2xl bg-gradient-to-r from-[#FF4D4D]/30 via-[#D62828]/15 to-transparent border border-white/10">
-              <div className="w-28 h-28 rounded-2xl bg-gradient-to-br from-[#FF4D4D] to-[#D62828] flex items-center justify-center shadow-2xl shrink-0">
-                <Heart className="w-12 h-12 text-white fill-white" />
+          <div className="space-y-8">
+            <div className="flex flex-col sm:flex-row sm:items-end gap-6 p-7 rounded-[24px] bg-gradient-to-br from-[#E11D48]/22 via-[#450A0A]/25 to-[#0A0A0C]/60 ring-1 ring-white/[0.09]">
+              <div className="w-36 h-36 rounded-[18px] bg-gradient-to-br from-[#E11D48] to-[#7F1D1D] flex items-center justify-center shadow-2xl ring-1 ring-white/15 shrink-0">
+                <Heart className="w-14 h-14 text-white fill-white" />
               </div>
               <div>
-                <p className="text-xs uppercase tracking-wider font-bold text-white/70">Playlist</p>
-                <h1 className="text-3xl font-bold text-white mt-1">Músicas Curtidas</h1>
-                <p className="text-sm text-white/60 mt-1">
-                  {tracks.filter((t) => t.isLiked).length} faixas salvas
+                <p className="text-[11px] uppercase tracking-[0.14em] font-semibold text-[#FB7185]">
+                  Coleção Pessoal
+                </p>
+                <h1 className="text-3xl sm:text-4xl font-bold tracking-[-0.03em] text-[#F5F5F7] mt-1">
+                  Músicas Curtidas
+                </h1>
+                <p className="text-sm text-[#8A8A93] mt-1.5">
+                  {tracks.filter((t) => t.isLiked).length} faixas com letra e videoclipe integrados
                 </p>
               </div>
             </div>
-            <div className="space-y-1">
+            <div className="divide-y divide-white/[0.04]">
               {tracks
                 .filter((t) => t.isLiked)
                 .map((t, i, arr) => renderTrackRow(t, arr, i))}
@@ -295,103 +367,206 @@ export function MainWorkspace({
         ) : activeView.type === "playlist" ? (
           (() => {
             const pl = playlists.find((p) => p.id === activeView.id);
-            if (!pl) return <p className="text-white/50">Playlist não encontrada.</p>;
+            if (!pl) return <p className="text-[#8A8A93]">Playlist não encontrada.</p>;
             return (
-              <div className="space-y-6">
-                <div className="flex items-end gap-5 p-6 rounded-2xl bg-gradient-to-r from-[#FF4D4D]/25 to-transparent border border-white/10">
-                  <img
+              <div className="space-y-8">
+                <div className="flex flex-col sm:flex-row sm:items-end gap-6 p-7 rounded-[24px] bg-gradient-to-br from-[#E11D48]/18 via-[#1A1A20]/80 to-[#0A0A0C]/80 ring-1 ring-white/[0.09]">
+                  <TiltCover
                     src={pl.coverUrl || "/assets/logos/app-icon.jpg"}
                     alt={pl.name}
-                    className="w-28 h-28 rounded-2xl object-cover shadow-2xl shrink-0"
+                    className="w-36 h-36 sm:w-40 sm:h-40 rounded-[18px] shrink-0"
                   />
-                  <div>
-                    <p className="text-xs uppercase tracking-wider font-bold text-white/70">
-                      Playlist
+                  <div className="min-w-0">
+                    <p className="text-[11px] uppercase tracking-[0.14em] font-semibold text-[#8A8A93]">
+                      Playlist Editorial
                     </p>
-                    <h1 className="text-3xl font-bold text-white mt-1">{pl.name}</h1>
+                    <h1 className="text-3xl sm:text-4xl font-bold tracking-[-0.03em] text-[#F5F5F7] mt-1">
+                      {pl.name}
+                    </h1>
                     {pl.description && (
-                      <p className="text-sm text-white/60 mt-1">{pl.description}</p>
+                      <p className="text-sm text-[#8A8A93] mt-1.5 max-w-xl">{pl.description}</p>
+                    )}
+                    {pl.tracks[0] && (
+                      <button
+                        onClick={() => playTrack(pl.tracks[0], pl.tracks)}
+                        className="mt-4 inline-flex items-center gap-2 px-5 py-2 rounded-full bg-[#E11D48] hover:bg-[#BE123C] text-xs font-semibold text-white shadow-[0_8px_24px_rgba(225,29,72,0.35)] transition-all cursor-pointer"
+                      >
+                        <Play className="w-3.5 h-3.5 fill-current" />
+                        Reproduzir
+                      </button>
                     )}
                   </div>
                 </div>
-                <div className="space-y-1">
+                <div className="divide-y divide-white/[0.04]">
                   {pl.tracks.map((t, i) => renderTrackRow(t, pl.tracks, i))}
                 </div>
               </div>
             );
           })()
         ) : (
-          /* HOME VIEW */
-          <div className="space-y-8">
-            {/* Hero Banner using generated wave background */}
-            <motion.div
+          /* EDITORIAL HOME VIEW */
+          <div className="space-y-11 pb-6">
+            {/* Interactive WebGL Crimson Waves + Content-Driven Spotlight Stage */}
+            <motion.section
               initial={{ opacity: 0, y: 12 }}
               animate={{ opacity: 1, y: 0 }}
-              className="relative rounded-2xl overflow-hidden border border-white/10 p-6 md:p-8"
-              style={{
-                backgroundImage: `linear-gradient(90deg, rgba(14,17,22,0.92) 0%, rgba(14,17,22,0.55) 100%), url('/assets/backgrounds/red-wave-bg.jpg')`,
-                backgroundSize: "cover",
-                backgroundPosition: "center",
-              }}
+              transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
+              className="relative rounded-[26px] overflow-hidden ring-1 ring-white/[0.09] shadow-[0_24px_70px_rgba(0,0,0,0.65)] min-h-[260px]"
             >
-              <p className="text-xs font-bold uppercase tracking-widest text-[#FF4D4D]">
-                Soundtrack • Palco Unificado
-              </p>
-              <h1 className="text-3xl md:text-4xl font-bold text-white mt-2">
-                {greeting}. Seu som em sincronia perfeita.
-              </h1>
-              <p className="text-sm text-white/70 mt-2 max-w-xl">
-                Ouça suas músicas, alterne instantaneamente para o videoclipe completo no botão{" "}
-                <strong className="text-white">Videoclipe</strong> ou acompanhe a letra completa do{" "}
-                <strong className="text-white">letras.mus.br</strong> lado a lado.
-              </p>
-              {tracks[0] && (
-                <button
-                  onClick={() => playTrack(tracks[0], tracks, true)}
-                  className="mt-5 inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-[#FF4D4D] hover:bg-[#D62828] text-sm font-bold text-white shadow-lg shadow-[#FF4D4D]/30 transition-all hover:scale-105"
-                >
-                  <Play className="w-4 h-4 fill-current" />
-                  Começar a ouvir
-                </button>
-              )}
-            </motion.div>
-
-            {/* Quick grid */}
-            <div>
-              <h2 className="text-lg font-bold text-white mb-3">Destaques & Raps de Anime</h2>
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                {tracks.slice(0, 6).map((t) => (
-                  <button
-                    key={t.id}
-                    onClick={() => playTrack(t, tracks)}
-                    className="flex items-center gap-3 p-2.5 rounded-xl bg-white/5 hover:bg-white/10 transition-colors text-left group"
-                  >
-                    <img
-                      src={t.coverUrl}
-                      alt={t.title}
-                      className="w-14 h-14 rounded-lg object-cover shrink-0"
-                    />
-                    <div className="min-w-0 flex-1">
-                      <p className="text-sm font-semibold text-white truncate group-hover:text-[#FF8A8A]">
-                        {t.title}
-                      </p>
-                      <p className="text-xs text-[#6B7280] truncate">{t.artist}</p>
-                    </div>
-                    <div className="w-9 h-9 rounded-full bg-[#FF4D4D] flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity shrink-0 shadow-lg">
-                      <Play className="w-4 h-4 fill-current text-white ml-0.5" />
-                    </div>
-                  </button>
-                ))}
+              {/* Live WebGL Crimson Wave Shader (hover locally blurs & accelerates waves around cursor) */}
+              <div className="absolute inset-0">
+                <InteractiveWaveCanvas />
               </div>
-            </div>
 
-            {/* Full Track List */}
-            <div>
-              <h2 className="text-lg font-bold text-white mb-3">Catálogo Recente</h2>
-              <div className="space-y-1">
+              {/* Editorial Spotlight Foreground */}
+              <div className="relative z-10 p-6 sm:p-8 lg:p-9 flex flex-col sm:flex-row items-start sm:items-center gap-7">
+                {spotlightTrack && (
+                  <TiltCover
+                    src={spotlightTrack.coverUrl}
+                    alt={spotlightTrack.title}
+                    reflection
+                    onClick={() =>
+                      currentTrack?.id === spotlightTrack.id
+                        ? togglePlay()
+                        : playTrack(spotlightTrack, tracks)
+                    }
+                    className="w-36 h-36 sm:w-44 sm:h-44 rounded-[18px] shrink-0 cursor-pointer"
+                  />
+                )}
+
+                <div className="min-w-0 flex-1 space-y-2.5">
+                  <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-full bg-white/[0.07] backdrop-blur-md ring-1 ring-white/[0.1] text-[11px] font-semibold uppercase tracking-[0.12em] text-[#FB7185]">
+                    <span>Spotlight • Em Sincronia</span>
+                  </div>
+
+                  <h1 className="text-2xl sm:text-3xl lg:text-[34px] font-bold tracking-[-0.03em] text-[#F5F5F7] leading-[1.12] max-w-2xl">
+                    {spotlightTrack ? spotlightTrack.title : "Seu som em sincronia perfeita."}
+                  </h1>
+
+                  <p className="text-[15px] font-medium text-[#F5F5F7]/70">
+                    {spotlightTrack
+                      ? `${spotlightTrack.artist}${
+                          spotlightTrack.album ? ` — ${spotlightTrack.album}` : ""
+                        }`
+                      : "Música, letras completas e videoclipes no mesmo palco."}
+                  </p>
+
+                  {lyricsSnippet && (
+                    <p className="text-[13px] italic text-white/55 truncate max-w-xl pt-0.5">
+                      “{lyricsSnippet}”
+                    </p>
+                  )}
+
+                  {spotlightTrack && (
+                    <div className="pt-2 flex flex-wrap items-center gap-2.5">
+                      <button
+                        onClick={() =>
+                          currentTrack?.id === spotlightTrack.id
+                            ? togglePlay()
+                            : playTrack(spotlightTrack, tracks)
+                        }
+                        className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-[#E11D48] hover:bg-[#BE123C] text-[13.5px] font-semibold text-white shadow-[0_10px_28px_rgba(225,29,72,0.38)] transition-all active:scale-95 cursor-pointer"
+                      >
+                        {currentTrack?.id === spotlightTrack.id && isPlaying ? (
+                          <>
+                            <Pause className="w-4 h-4 fill-current" />
+                            Pausar
+                          </>
+                        ) : (
+                          <>
+                            <Play className="w-4 h-4 fill-current" />
+                            Ouvir agora
+                          </>
+                        )}
+                      </button>
+
+                      <button
+                        onClick={() => openTrackInMode(spotlightTrack, tracks, "video")}
+                        className="inline-flex items-center gap-2 px-4 py-2.5 rounded-full bg-white/[0.08] hover:bg-white/[0.14] backdrop-blur-xl ring-1 ring-white/[0.12] text-[13px] font-semibold text-[#F5F5F7] transition-all cursor-pointer"
+                      >
+                        <PlaySquare className="w-4 h-4 text-[#FB7185]" />
+                        Videoclipe
+                      </button>
+
+                      <button
+                        onClick={() => openTrackInMode(spotlightTrack, tracks, "lyrics")}
+                        className="inline-flex items-center gap-2 px-4 py-2.5 rounded-full bg-white/[0.08] hover:bg-white/[0.14] backdrop-blur-xl ring-1 ring-white/[0.12] text-[13px] font-semibold text-[#F5F5F7] transition-all cursor-pointer"
+                      >
+                        <Mic2 className="w-4 h-4 text-[#FB7185]" />
+                        Letra
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </motion.section>
+
+            {/* Curated Shelf: 3D Album Art Tiles */}
+            <section>
+              <div className="flex items-baseline justify-between mb-4">
+                <div>
+                  <p className="text-[11px] uppercase tracking-[0.14em] font-semibold text-[#8A8A93]">
+                    Seleção Editorial
+                  </p>
+                  <h2 className="text-[21px] font-bold tracking-[-0.025em] text-[#F5F5F7] mt-0.5">
+                    Álbuns & Singles em Destaque
+                  </h2>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4">
+                {tracks.slice(0, 6).map((t) => {
+                  const active = currentTrack?.id === t.id;
+                  return (
+                    <div
+                      key={t.id}
+                      onClick={() => playTrack(t, tracks)}
+                      className="group cursor-pointer space-y-2.5"
+                    >
+                      <TiltCover
+                        src={t.coverUrl}
+                        alt={t.title}
+                        maxTilt={9}
+                        className="w-full aspect-square rounded-[16px]"
+                      >
+                        <div className="absolute bottom-2.5 right-2.5 w-9 h-9 rounded-full bg-[#E11D48] text-white flex items-center justify-center opacity-0 translate-y-1.5 group-hover:opacity-100 group-hover:translate-y-0 transition-all duration-200 shadow-lg">
+                          {active && isPlaying ? (
+                            <Pause className="w-4 h-4 fill-current" />
+                          ) : (
+                            <Play className="w-4 h-4 fill-current ml-0.5" />
+                          )}
+                        </div>
+                      </TiltCover>
+                      <div className="px-0.5">
+                        <p
+                          className={`text-[13.5px] font-semibold tracking-[-0.015em] truncate ${
+                            active ? "text-[#E11D48]" : "text-[#F5F5F7]"
+                          }`}
+                        >
+                          {t.title}
+                        </p>
+                        <p className="text-[12px] text-[#8A8A93] truncate mt-0.5">{t.artist}</p>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+
+            {/* Clean Apple Music-Style Scannable Library List */}
+            <section>
+              <div className="mb-3">
+                <p className="text-[11px] uppercase tracking-[0.14em] font-semibold text-[#8A8A93]">
+                  Biblioteca Rápida
+                </p>
+                <h2 className="text-[21px] font-bold tracking-[-0.025em] text-[#F5F5F7] mt-0.5">
+                  Todas as Faixas
+                </h2>
+              </div>
+              <div className="divide-y divide-white/[0.04]">
                 {tracks.map((t, i) => renderTrackRow(t, tracks, i))}
               </div>
-            </div>
+            </section>
           </div>
         )}
       </div>
