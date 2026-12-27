@@ -1,29 +1,16 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { resolveAlbumArtwork } from "@/lib/artwork";
+import {
+  fetchAllSerializedPlaylists,
+  fetchSerializedPlaylist,
+} from "@/lib/playlists";
 import { resolveSpotifyTrackUrl } from "@/lib/spotify-import";
 import { searchYouTube } from "@/lib/youtube";
 
 export async function GET() {
-  const playlists = await prisma.playlist.findMany({
-    include: {
-      tracks: {
-        orderBy: { position: "asc" },
-        include: { track: true },
-      },
-    },
-    orderBy: { createdAt: "asc" },
-  });
-
-  return NextResponse.json({
-    playlists: playlists.map((p) => ({
-      id: p.id,
-      name: p.name,
-      description: p.description,
-      coverUrl: p.coverUrl ?? p.tracks[0]?.track.coverUrl ?? null,
-      tracks: p.tracks.map((pt) => pt.track),
-    })),
-  });
+  const playlists = await fetchAllSerializedPlaylists();
+  return NextResponse.json({ playlists });
 }
 
 export async function POST(req: NextRequest) {
@@ -32,6 +19,7 @@ export async function POST(req: NextRequest) {
       name: string;
       description?: string;
       importLines?: string[];
+      initialTrackIds?: string[];
     };
 
     if (!body.name?.trim()) {
@@ -45,9 +33,24 @@ export async function POST(req: NextRequest) {
       },
     });
 
+    let pos = 0;
+
+    if (Array.isArray(body.initialTrackIds) && body.initialTrackIds.length > 0) {
+      for (const trackId of body.initialTrackIds) {
+        await prisma.playlistTrack.upsert({
+          where: { playlistId_trackId: { playlistId: playlist.id, trackId } },
+          update: {},
+          create: {
+            playlistId: playlist.id,
+            trackId,
+            position: pos++,
+          },
+        });
+      }
+    }
+
     // Optional batch import from Spotify track URLs or "Artist - Song" text lines
     if (Array.isArray(body.importLines) && body.importLines.length > 0) {
-      let pos = 0;
       for (const line of body.importLines.slice(0, 120)) {
         const q = line.trim();
         if (!q) continue;
@@ -99,25 +102,8 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    const full = await prisma.playlist.findUnique({
-      where: { id: playlist.id },
-      include: {
-        tracks: {
-          orderBy: { position: "asc" },
-          include: { track: true },
-        },
-      },
-    });
-
-    return NextResponse.json({
-      playlist: {
-        id: full!.id,
-        name: full!.name,
-        description: full!.description,
-        coverUrl: full!.coverUrl ?? full!.tracks[0]?.track.coverUrl ?? null,
-        tracks: full!.tracks.map((pt) => pt.track),
-      },
-    });
+    const full = await fetchSerializedPlaylist(playlist.id);
+    return NextResponse.json({ playlist: full });
   } catch (error) {
     console.error("Create playlist error:", error);
     return NextResponse.json({ error: "Erro ao criar playlist" }, { status: 500 });

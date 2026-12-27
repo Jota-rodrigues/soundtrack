@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { resolveAlbumArtwork } from "@/lib/artwork";
 import importedCatalog from "@/lib/imported-playlists.json";
+import { fetchAllSerializedPlaylists } from "@/lib/playlists";
 import { LEGACY_DUMMY_IDS, STARTER_TRACKS } from "@/lib/seed-data";
 
 interface ImportedTrackEntry {
@@ -50,16 +51,23 @@ async function ensureSeeded() {
     });
   }
 
-  // 2. Seed all imported Spotify tracks & 4 playlists ("Play", "Raps", "Minha playlist #36", "BR")
+  // 2. Seed all imported Spotify tracks & playlists (respecting playlists absorbed into branches)
   const impTracks = (importedCatalog.tracks ?? []) as ImportedTrackEntry[];
   const impPlaylists = (importedCatalog.playlists ?? []) as ImportedPlaylistEntry[];
 
-  const existingPlaylistNames = new Set(
-    (await prisma.playlist.findMany({ select: { name: true } })).map((p) => p.name)
-  );
-  const needsPlaylistSync = impPlaylists.some((p) => !existingPlaylistNames.has(p.name));
+  const [existingPlaylists, existingBranches] = await Promise.all([
+    prisma.playlist.findMany({ select: { name: true } }),
+    prisma.playlistBranch.findMany({ select: { name: true } }),
+  ]);
 
-  if (needsPlaylistSync && impTracks.length > 0) {
+  const knownNames = new Set([
+    ...existingPlaylists.map((p) => p.name),
+    ...existingBranches.map((b) => b.name),
+  ]);
+
+  const missingImpPlaylists = impPlaylists.filter((p) => !knownNames.has(p.name));
+
+  if (missingImpPlaylists.length > 0 && impTracks.length > 0) {
     const spotifyIdToDbTrackId = new Map<string, string>();
 
     for (const item of impTracks) {
@@ -80,7 +88,7 @@ async function ensureSeeded() {
       spotifyIdToDbTrackId.set(item.spotifyId, dbTrack.id);
     }
 
-    for (const plDef of impPlaylists) {
+    for (const plDef of missingImpPlaylists) {
       let pl = await prisma.playlist.findFirst({ where: { name: plDef.name } });
       if (!pl) {
         pl = await prisma.playlist.create({
@@ -183,30 +191,12 @@ export async function GET() {
     }
     await seedPromise;
 
-    const tracks = await prisma.track.findMany({
-      orderBy: { createdAt: "asc" },
-    });
+    const [tracks, playlists] = await Promise.all([
+      prisma.track.findMany({ orderBy: { createdAt: "asc" } }),
+      fetchAllSerializedPlaylists(),
+    ]);
 
-    const playlists = await prisma.playlist.findMany({
-      include: {
-        tracks: {
-          orderBy: { position: "asc" },
-          include: { track: true },
-        },
-      },
-      orderBy: { createdAt: "asc" },
-    });
-
-    return NextResponse.json({
-      tracks,
-      playlists: playlists.map((p) => ({
-        id: p.id,
-        name: p.name,
-        description: p.description,
-        coverUrl: p.coverUrl ?? p.tracks[0]?.track.coverUrl ?? null,
-        tracks: p.tracks.map((pt) => pt.track),
-      })),
-    });
+    return NextResponse.json({ tracks, playlists });
   } catch (error) {
     console.error("Bootstrap error:", error);
     return NextResponse.json({ error: "Erro ao inicializar catálogo" }, { status: 500 });
