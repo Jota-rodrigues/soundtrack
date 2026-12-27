@@ -260,12 +260,14 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         height: "100%",
         playerVars: {
           autoplay: 0,
-          controls: 0,
+          controls: 1,
           disablekb: 1,
           modestbranding: 1,
           rel: 0,
           playsinline: 1,
           iv_load_policy: 3,
+          hl: "pt-BR",
+          cc_lang_pref: "pt",
           origin: window.location.origin,
         },
         events: {
