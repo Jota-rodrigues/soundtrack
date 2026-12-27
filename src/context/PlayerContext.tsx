@@ -357,22 +357,25 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     };
   }, []);
 
-  // Poll playback time & accumulate listened seconds
+  // Poll playback time at 100ms while playing for tight lyrics sync
   useEffect(() => {
-    const interval = setInterval(() => {
-      if (!playerRef.current || !playerReadyRef.current) return;
-      try {
-        const t = playerRef.current.getCurrentTime?.() ?? 0;
-        const d = playerRef.current.getDuration?.() ?? 0;
-        if (!Number.isNaN(t) && t >= 0) setCurrentTime(t);
-        if (d > 0 && !Number.isNaN(d)) setDuration(d);
-        if (isPlaying) {
-          listenedAccRef.current += 0.5;
+    const interval = setInterval(
+      () => {
+        if (!playerRef.current || !playerReadyRef.current) return;
+        try {
+          const t = playerRef.current.getCurrentTime?.() ?? 0;
+          const d = playerRef.current.getDuration?.() ?? 0;
+          if (!Number.isNaN(t) && t >= 0) setCurrentTime(t);
+          if (d > 0 && !Number.isNaN(d)) setDuration(d);
+          if (isPlaying) {
+            listenedAccRef.current += 0.1;
+          }
+        } catch {
+          // ignore player not ready
         }
-      } catch {
-        // ignore player not ready
-      }
-    }, 500);
+      },
+      isPlaying ? 100 : 500
+    );
     return () => clearInterval(interval);
   }, [isPlaying]);
 

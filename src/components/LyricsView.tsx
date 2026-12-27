@@ -2,7 +2,7 @@
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { ExternalLink, Link2, Loader2, RefreshCw } from "lucide-react";
+import { ExternalLink, Link2, Loader2, Minus, Plus, RefreshCw, RotateCcw } from "lucide-react";
 import { usePlayer } from "@/context/PlayerContext";
 
 interface SyncedLine {
@@ -12,25 +12,30 @@ interface SyncedLine {
 
 function parseLrc(lrc: string): SyncedLine[] {
   const lines: SyncedLine[] = [];
+  const tagRegex = /\[(\d{1,2}):(\d{2})(?:[.:](\d{1,3}))?\]/g;
+
   for (const raw of lrc.split("\n")) {
-    const match = raw.match(/\[(\d{2}):(\d{2})(?:\.(\d{2,3}))?\](.*)/);
-    if (!match) continue;
-    const min = Number(match[1]);
-    const sec = Number(match[2]);
-    const ms = match[3] ? Number(match[3].padEnd(3, "0")) / 1000 : 0;
-    const text = match[4].trim();
-    if (text) {
+    const matches = Array.from(raw.matchAll(tagRegex));
+    if (matches.length === 0) continue;
+    const text = raw.replace(tagRegex, "").trim();
+    if (!text) continue;
+
+    for (const m of matches) {
+      const min = Number(m[1]);
+      const sec = Number(m[2]);
+      const ms = m[3] ? Number(m[3].padEnd(3, "0")) / 1000 : 0;
       lines.push({ time: min * 60 + sec + ms, text });
     }
   }
-  return lines;
+
+  return lines.sort((a, b) => a.time - b.time);
 }
 
 /**
- * Splits plain lyrics (e.g. from letras.mus.br) into natural spoken phrases / couplets ("falas")
- * so every speech block gets generous Spotify-like breathing room instead of dense walls of text.
+ * Splits plain lyrics (e.g. from letras.mus.br) into natural spoken couplets ("falas")
+ * and computes character-weighted progress ranges so rap verses pace more naturally.
  */
-function splitPlainIntoFalas(plain: string): string[] {
+function splitPlainIntoFalas(plain: string): Array<{ text: string; startRatio: number; endRatio: number }> {
   const rawStanzas = plain
     .replace(/\r\n/g, "\n")
     .split(/\n{2,}/)
@@ -42,18 +47,27 @@ function splitPlainIntoFalas(plain: string): string[] {
     )
     .filter((s) => s.length > 0);
 
-  const falas: string[] = [];
+  const rawFalas: string[] = [];
   for (const stanza of rawStanzas) {
     if (stanza.length <= 2) {
-      falas.push(stanza.join("\n"));
+      rawFalas.push(stanza.join("\n"));
     } else {
       for (let i = 0; i < stanza.length; i += 2) {
-        const pair = stanza.slice(i, i + 2);
-        falas.push(pair.join("\n"));
+        rawFalas.push(stanza.slice(i, i + 2).join("\n"));
       }
     }
   }
-  return falas;
+
+  const weights = rawFalas.map((f) => Math.max(12, f.replace(/\s+/g, "").length));
+  const totalWeight = weights.reduce((a, b) => a + b, 0) || 1;
+
+  let acc = 0;
+  return rawFalas.map((text, idx) => {
+    const startRatio = acc / totalWeight;
+    acc += weights[idx];
+    const endRatio = acc / totalWeight;
+    return { text, startRatio, endRatio };
+  });
 }
 
 export function LyricsView({
@@ -86,11 +100,19 @@ export function LyricsView({
   const [manualText, setManualText] = useState("");
   const [saving, setSaving] = useState(false);
   const [selectedPlainIdx, setSelectedPlainIdx] = useState<number | null>(null);
+  const [syncOffset, setSyncOffset] = useState(0);
+  const [userScrolling, setUserScrolling] = useState(false);
+
   const activeLineRef = useRef<HTMLButtonElement | null>(null);
+  const scrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     setSelectedPlainIdx(null);
+    setSyncOffset(0);
+    setUserScrolling(false);
   }, [currentTrack?.id]);
+
+  const adjustedTime = Math.max(0, currentTime + syncOffset);
 
   const syncedLines = useMemo(() => {
     if (!lyrics?.syncedLrc) return [];
@@ -106,26 +128,43 @@ export function LyricsView({
     if (syncedLines.length === 0) return -1;
     let idx = -1;
     for (let i = 0; i < syncedLines.length; i++) {
-      if (currentTime + 0.18 >= syncedLines[i].time) idx = i;
+      if (adjustedTime + 0.12 >= syncedLines[i].time) idx = i;
       else break;
     }
     return idx;
-  }, [syncedLines, currentTime]);
+  }, [syncedLines, adjustedTime]);
 
-  // Progressive highlight fallback for plain lyrics when user hasn't manually clicked a fala
+  // Character-weighted fallback with 5% intro / 6% outro margin for plain lyrics
   const activePlainIndex = useMemo(() => {
     if (plainFalas.length === 0) return -1;
     if (selectedPlainIdx !== null) return selectedPlainIdx;
-    if (duration <= 0 || currentTime <= 1) return 0;
-    const ratio = Math.min(0.999, Math.max(0, currentTime / (duration * 0.94)));
-    return Math.min(plainFalas.length - 1, Math.floor(ratio * plainFalas.length));
-  }, [plainFalas.length, selectedPlainIdx, currentTime, duration]);
+    if (duration <= 0) return 0;
+
+    const introSec = Math.min(10, duration * 0.05);
+    const outroSec = Math.min(14, duration * 0.06);
+    const vocalSpan = Math.max(1, duration - introSec - outroSec);
+    const progress = Math.min(0.999, Math.max(0, (adjustedTime - introSec) / vocalSpan));
+
+    const found = plainFalas.findIndex(
+      (f) => progress >= f.startRatio && progress < f.endRatio
+    );
+    return found >= 0 ? found : plainFalas.length - 1;
+  }, [plainFalas, selectedPlainIdx, adjustedTime, duration]);
 
   useEffect(() => {
+    if (userScrolling) return;
     if (activeLineRef.current) {
       activeLineRef.current.scrollIntoView({ behavior: "smooth", block: "center" });
     }
-  }, [activeSyncedIndex, activePlainIndex]);
+  }, [activeSyncedIndex, activePlainIndex, userScrolling]);
+
+  const handleManualScroll = () => {
+    setUserScrolling(true);
+    if (scrollTimerRef.current) clearTimeout(scrollTimerRef.current);
+    scrollTimerRef.current = setTimeout(() => {
+      setUserScrolling(false);
+    }, 5000);
+  };
 
   const handleSaveFix = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -141,7 +180,43 @@ export function LyricsView({
 
   return (
     <div className="flex flex-col h-full relative">
-      {/* Optional floating editor drawer when user clicks "..." / Vincular letra */}
+      {/* Subtle floating sync offset pill (fixes MV intro/outro drift in 1 click) */}
+      {(syncedLines.length > 0 || plainFalas.length > 0) && !lyricsLoading && (
+        <div className="absolute top-1 right-2 z-20 flex items-center gap-1 px-2.5 py-1 rounded-full bg-black/35 backdrop-blur-xl ring-1 ring-white/[0.1] text-[11px] text-white/75">
+          <span className="text-white/50 mr-0.5">Sync</span>
+          <button
+            type="button"
+            onClick={() => setSyncOffset((s) => Number((s - 0.5).toFixed(1)))}
+            title="Atrasar letra (-0.5s)"
+            className="p-1 rounded-full hover:bg-white/15 hover:text-white cursor-pointer"
+          >
+            <Minus className="w-3 h-3" />
+          </button>
+          <span className="tabular-nums font-semibold min-w-[38px] text-center">
+            {syncOffset > 0 ? `+${syncOffset.toFixed(1)}s` : `${syncOffset.toFixed(1)}s`}
+          </span>
+          <button
+            type="button"
+            onClick={() => setSyncOffset((s) => Number((s + 0.5).toFixed(1)))}
+            title="Adiantar letra (+0.5s)"
+            className="p-1 rounded-full hover:bg-white/15 hover:text-white cursor-pointer"
+          >
+            <Plus className="w-3 h-3" />
+          </button>
+          {syncOffset !== 0 && (
+            <button
+              type="button"
+              onClick={() => setSyncOffset(0)}
+              title="Resetar sync"
+              className="p-1 rounded-full hover:bg-white/15 hover:text-white cursor-pointer"
+            >
+              <RotateCcw className="w-3 h-3" />
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Optional floating editor drawer */}
       <AnimatePresence>
         {editorOpen && (
           <motion.form
@@ -222,6 +297,8 @@ export function LyricsView({
 
       {/* Main Spotify-inspired bold kinetic lyrics canvas */}
       <div
+        onWheel={handleManualScroll}
+        onTouchStart={handleManualScroll}
         className={`flex-1 overflow-y-auto scroll-smooth ${
           compact ? "px-2 sm:px-4 py-8" : "px-4 sm:px-10 lg:px-16 py-12"
         }`}
@@ -246,9 +323,11 @@ export function LyricsView({
                 <motion.button
                   key={`${i}-${line.time}`}
                   ref={isActive ? activeLineRef : null}
-                  onClick={() => seekTo(line.time)}
+                  onClick={() => {
+                    setUserScrolling(false);
+                    seekTo(Math.max(0, line.time - syncOffset));
+                  }}
                   animate={{
-                    y: isActive ? 0 : 0,
                     scale: isActive ? 1.015 : 1,
                     opacity: isActive ? 1 : isPast ? 0.38 : 0.56,
                   }}
@@ -280,8 +359,12 @@ export function LyricsView({
                   ref={isActive ? activeLineRef : null}
                   onClick={() => {
                     setSelectedPlainIdx(i);
+                    setUserScrolling(false);
                     if (duration > 0) {
-                      seekTo((i / plainFalas.length) * duration * 0.94);
+                      const introSec = Math.min(10, duration * 0.05);
+                      const outroSec = Math.min(14, duration * 0.06);
+                      const vocalSpan = Math.max(1, duration - introSec - outroSec);
+                      seekTo(Math.max(0, introSec + fala.startRatio * vocalSpan - syncOffset));
                     }
                   }}
                   animate={{
@@ -299,12 +382,11 @@ export function LyricsView({
                       : "text-white/85 hover:text-white hover:!opacity-95"
                   }`}
                 >
-                  {fala}
+                  {fala.text}
                 </motion.button>
               );
             })}
 
-            {/* Subtle footer credit + link editor trigger */}
             <div className="pt-8 pb-20 flex items-center gap-4 text-xs font-medium text-white/45">
               <span>
                 Letra fornecida por{" "}
