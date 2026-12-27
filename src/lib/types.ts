@@ -26,12 +26,22 @@ export interface LyricsData {
   syncedLrc?: string | null;
 }
 
+export interface PlaylistBranchItem {
+  id: string;
+  playlistId: string;
+  name: string;
+  description?: string | null;
+  trackIds: string[];
+}
+
 export interface PlaylistItem {
   id: string;
   name: string;
   description?: string | null;
   coverUrl?: string | null;
+  isSystem?: boolean;
   tracks: TrackItem[];
+  branches: PlaylistBranchItem[];
 }
 
 export interface MentalNoteItem {

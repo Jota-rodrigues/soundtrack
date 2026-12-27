@@ -22,6 +22,7 @@ model Track {
   updatedAt      DateTime        @updatedAt
   lyrics         LyricsCache?
   playlistItems  PlaylistTrack[]
+  branchItems    PlaylistBranchTrack[]
   playEvents     PlayEvent[]
 }
 
@@ -37,14 +38,39 @@ model LyricsCache {
 }
 
 model Playlist {
-  id          String          @id @default(cuid())
+  id          String           @id @default(cuid())
   name        String
   description String?
   coverUrl    String?
-  isSystem    Boolean         @default(false)
-  createdAt   DateTime        @default(now())
-  updatedAt   DateTime        @updatedAt
+  isSystem    Boolean          @default(false)
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
   tracks      PlaylistTrack[]
+  branches    PlaylistBranch[]
+}
+
+model PlaylistBranch {
+  id          String                @id @default(cuid())
+  playlistId  String
+  name        String
+  description String?
+  createdAt   DateTime              @default(now())
+  updatedAt   DateTime              @updatedAt
+  playlist    Playlist              @relation(fields: [playlistId], references: [id], onDelete: Cascade)
+  tracks      PlaylistBranchTrack[]
+
+  @@unique([playlistId, name])
+}
+
+model PlaylistBranchTrack {
+  id       String         @id @default(cuid())
+  branchId String
+  trackId  String
+  addedAt  DateTime       @default(now())
+  branch   PlaylistBranch @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  track    Track          @relation(fields: [trackId], references: [id], onDelete: Cascade)
+
+  @@unique([branchId, trackId])
 }
 
 model PlaylistTrack {
