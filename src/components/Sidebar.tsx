@@ -3,6 +3,7 @@
 import React from "react";
 import { BarChart3, Heart, Home, Library, Plus, Search } from "lucide-react";
 import { usePlayer } from "@/context/PlayerContext";
+import { SoundtrackLogo } from "./SoundtrackLogo";
 
 export type AppView =
   | { type: "home" }
@@ -30,9 +31,8 @@ export function Sidebar({ activeView, onNavigate, onOpenNewPlaylist }: SidebarPr
     <aside className="hidden md:flex flex-col w-[240px] gap-2 shrink-0">
       {/* Brand + Main Nav */}
       <div className="bg-[#1F1F24]/70 rounded-xl border border-white/5 p-3 space-y-1">
-        <div className="flex items-center gap-2.5 px-2 py-2 mb-2">
-          <img src="/assets/logos/logo-mark.svg" alt="SoundTrack" className="w-7 h-7" />
-          <span className="text-lg font-bold tracking-tight text-white">Soundtrack</span>
+        <div className="px-2 py-2 mb-2">
+          <SoundtrackLogo size={28} />
         </div>
 
         <button
