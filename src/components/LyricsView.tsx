@@ -103,6 +103,7 @@ export function LyricsView({
   const [syncOffset, setSyncOffset] = useState(0);
   const [userScrolling, setUserScrolling] = useState(false);
 
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const activeLineRef = useRef<HTMLButtonElement | null>(null);
   const scrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -153,9 +154,22 @@ export function LyricsView({
 
   useEffect(() => {
     if (userScrolling) return;
-    if (activeLineRef.current) {
-      activeLineRef.current.scrollIntoView({ behavior: "smooth", block: "center" });
-    }
+    const container = scrollContainerRef.current;
+    const activeEl = activeLineRef.current;
+    if (!container || !activeEl) return;
+
+    const containerRect = container.getBoundingClientRect();
+    const activeRect = activeEl.getBoundingClientRect();
+    const offsetInsideContainer = activeRect.top - containerRect.top + container.scrollTop;
+    const targetTop = Math.max(
+      0,
+      offsetInsideContainer - container.clientHeight * 0.42 + activeEl.clientHeight / 2
+    );
+
+    container.scrollTo({
+      top: targetTop,
+      behavior: "smooth",
+    });
   }, [activeSyncedIndex, activePlainIndex, userScrolling]);
 
   const handleManualScroll = () => {
@@ -179,7 +193,7 @@ export function LyricsView({
   if (!currentTrack) return null;
 
   return (
-    <div className="flex flex-col h-full relative">
+    <div className="flex flex-col h-full min-h-0 relative">
       {/* Subtle floating sync offset pill (fixes MV intro/outro drift in 1 click) */}
       {(syncedLines.length > 0 || plainFalas.length > 0) && !lyricsLoading && (
         <div className="absolute top-1 right-2 z-20 flex items-center gap-1 px-2.5 py-1 rounded-full bg-black/35 backdrop-blur-xl ring-1 ring-white/[0.1] text-[11px] text-white/75">
@@ -297,9 +311,10 @@ export function LyricsView({
 
       {/* Main Spotify-inspired bold kinetic lyrics canvas */}
       <div
+        ref={scrollContainerRef}
         onWheel={handleManualScroll}
         onTouchStart={handleManualScroll}
-        className={`flex-1 overflow-y-auto scroll-smooth ${
+        className={`flex-1 min-h-0 overflow-y-auto scroll-smooth ${
           compact ? "px-2 sm:px-4 py-8" : "px-4 sm:px-10 lg:px-16 py-12"
         }`}
         style={{

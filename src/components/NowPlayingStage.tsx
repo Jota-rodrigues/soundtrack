@@ -239,10 +239,10 @@ export function NowPlayingStage() {
                     animate={{ opacity: 1, x: 0 }}
                     exit={{ opacity: 0, x: 24 }}
                     transition={{ type: "spring", stiffness: 280, damping: 28 }}
-                    className="w-full h-full flex justify-end"
+                    className="w-full h-full min-h-0 flex justify-end"
                   >
                     <div
-                      className="w-full lg:w-[41%] h-full rounded-[22px] ring-1 ring-white/[0.1] p-4 sm:p-6 shadow-2xl overflow-hidden transition-[background] duration-700"
+                      className="w-full lg:w-[41%] h-full min-h-0 flex flex-col rounded-[22px] ring-1 ring-white/[0.1] p-4 sm:p-6 shadow-2xl overflow-hidden transition-[background] duration-700"
                       style={{ background: ambient.lyricsBg }}
                     >
                       <LyricsView
