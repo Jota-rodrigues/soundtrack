@@ -1,0 +1,78 @@
+@import "tailwindcss";
+
+:root {
+  --st-primary: #FF4D4D;
+  --st-primary-light: #FF8A8A;
+  --st-primary-dark: #D62828;
+  --st-muted: #6B7280;
+  --st-bg: #0E1116;
+  --st-surface: #1F1F24;
+  --st-surface-hover: #2A2A32;
+  --st-text: #FFFFFF;
+}
+
+@theme inline {
+  --color-background: var(--st-bg);
+  --color-foreground: var(--st-text);
+  --color-primary: var(--st-primary);
+  --color-primary-light: var(--st-primary-light);
+  --color-primary-dark: var(--st-primary-dark);
+  --color-surface: var(--st-surface);
+  --color-muted: var(--st-muted);
+  --font-sans: var(--font-inter), Inter, system-ui, -apple-system, sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  background-color: var(--st-bg);
+  color: var(--st-text);
+  overflow: hidden;
+  user-select: none;
+}
+
+/* Custom subtle dark scrollbar */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.14);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 77, 77, 0.55);
+}
+
+@keyframes eq-bar {
+  0%, 100% {
+    transform: scaleY(0.35);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+.animate-eq-1 {
+  animation: eq-bar 0.75s ease-in-out infinite;
+  transform-origin: bottom;
+}
+
+.animate-eq-2 {
+  animation: eq-bar 0.55s ease-in-out 0.15s infinite;
+  transform-origin: bottom;
+}
+
+.animate-eq-3 {
+  animation: eq-bar 0.85s ease-in-out 0.3s infinite;
+  transform-origin: bottom;
+}

@@ -1,0 +1,24 @@
+{
+  "brand": {
+    "name": "Soundtrack",
+    "tagline": "Music. Lyrics. Videos. All in one."
+  },
+  "colors": {
+    "primary": "#FF4D4D",
+    "primaryLight": "#FF8A8A",
+    "primaryDark": "#D62828",
+    "muted": "#6B7280",
+    "background": "#0E1116",
+    "text": "#FFFFFF",
+    "surface": "#1F1F24"
+  },
+  "typography": {
+    "fontFamily": "Inter, system-ui, -apple-system, sans-serif",
+    "scale": {
+      "display": { "size": "48px", "weight": 700, "lineHeight": 1.1 },
+      "title": { "size": "24px", "weight": 700, "lineHeight": 1.25 },
+      "body": { "size": "16px", "weight": 400, "lineHeight": 1.5 },
+      "caption": { "size": "14px", "weight": 400, "lineHeight": 1.4 }
+    }
+  }
+}

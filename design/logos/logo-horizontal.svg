@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 460 120" fill="none">
+  <g transform="translate(8, 12) scale(0.8)">
+    <rect x="14" y="48" width="11" height="24" rx="5.5" fill="#FF4D4D"/>
+    <rect x="30" y="30" width="11" height="60" rx="5.5" fill="#FF4D4D"/>
+    <rect x="46" y="40" width="11" height="40" rx="5.5" fill="#FF4D4D"/>
+    <path d="M52 24C52 17.5 59.2 13.5 64.8 16.8L104.5 40.3C110 43.5 110 51.5 104.5 54.7L64.8 78.2C59.2 81.5 52 77.5 52 71V24Z" transform="translate(2, 12)" fill="#FF4D4D"/>
+  </g>
+  <text x="116" y="74" fill="#FFFFFF" font-family="Inter, system-ui, -apple-system, sans-serif" font-size="48" font-weight="700" letter-spacing="-0.5">Soundtrack</text>
+</svg>

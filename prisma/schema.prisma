@@ -1,0 +1,70 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model Track {
+  id             String          @id @default(cuid())
+  youtubeId      String          @unique
+  title          String
+  artist         String
+  album          String?
+  genre          String          @default("Rap de Anime")
+  durationSec    Int             @default(0)
+  coverUrl       String
+  isLiked        Boolean         @default(false)
+  lyricsUrl      String?
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+  lyrics         LyricsCache?
+  playlistItems  PlaylistTrack[]
+  playEvents     PlayEvent[]
+}
+
+model LyricsCache {
+  id           String   @id @default(cuid())
+  trackId      String   @unique
+  track        Track    @relation(fields: [trackId], references: [id], onDelete: Cascade)
+  source       String   // "letras.mus.br" | "lrclib" | "manual"
+  sourceUrl    String?
+  plainLyrics  String
+  syncedLrc    String?
+  updatedAt    DateTime @updatedAt
+}
+
+model Playlist {
+  id          String          @id @default(cuid())
+  name        String
+  description String?
+  coverUrl    String?
+  isSystem    Boolean         @default(false)
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+  tracks      PlaylistTrack[]
+}
+
+model PlaylistTrack {
+  id         String   @id @default(cuid())
+  playlistId String
+  trackId    String
+  position   Int      @default(0)
+  addedAt    DateTime @default(now())
+  playlist   Playlist @relation(fields: [playlistId], references: [id], onDelete: Cascade)
+  track      Track    @relation(fields: [trackId], references: [id], onDelete: Cascade)
+
+  @@unique([playlistId, trackId])
+}
+
+model PlayEvent {
+  id          String   @id @default(cuid())
+  trackId     String
+  track       Track    @relation(fields: [trackId], references: [id], onDelete: Cascade)
+  startedAt   DateTime @default(now())
+  listenedSec Int      @default(0)
+  mode        String   @default("audio") // "audio" | "video" | "split"
+  completed   Boolean  @default(false)
+}
