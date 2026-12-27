@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { resolveAlbumArtwork } from "@/lib/artwork";
 import { searchYouTube } from "@/lib/youtube";
 
 export async function GET() {
@@ -53,16 +54,22 @@ export async function POST(req: NextRequest) {
         const item = results[0];
         if (!item) continue;
 
+        const art = await resolveAlbumArtwork(item.title, item.artist, item.youtubeId);
+
         const track = await prisma.track.upsert({
           where: { youtubeId: item.youtubeId },
-          update: {},
+          update: {
+            coverUrl: art.coverUrl,
+            album: art.album ?? undefined,
+          },
           create: {
             youtubeId: item.youtubeId,
             title: item.title,
             artist: item.artist,
+            album: art.album ?? null,
             genre: item.genre,
             durationSec: item.durationSec,
-            coverUrl: item.coverUrl,
+            coverUrl: art.coverUrl,
           },
         });
 
