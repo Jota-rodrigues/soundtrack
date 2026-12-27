@@ -5,6 +5,7 @@ import {
   Columns2,
   Heart,
   ListMusic,
+  Loader2,
   Maximize2,
   Mic2,
   Pause,
@@ -31,6 +32,7 @@ export function PlayerBar() {
   const {
     currentTrack,
     isPlaying,
+    isBuffering,
     currentTime,
     duration,
     volume,
@@ -127,7 +129,9 @@ export function PlayerBar() {
             title={isPlaying ? "Pausar (Espaço)" : "Tocar (Espaço)"}
             className="w-10 h-10 rounded-full bg-[#FF4D4D] hover:bg-[#FF8A8A] text-white flex items-center justify-center shadow-lg shadow-[#FF4D4D]/25 transition-transform active:scale-95"
           >
-            {isPlaying ? (
+            {isBuffering ? (
+              <Loader2 className="w-5 h-5 animate-spin" />
+            ) : isPlaying ? (
               <Pause className="w-5 h-5 fill-current" />
             ) : (
               <Play className="w-5 h-5 fill-current ml-0.5" />

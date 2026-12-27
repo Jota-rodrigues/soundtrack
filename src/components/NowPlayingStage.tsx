@@ -17,28 +17,29 @@ export function NowPlayingStage() {
     toggleLyricsMode,
     toggleSplitMode,
     toggleLike,
+    ytHostRef,
   } = usePlayer();
 
   const showVideo = isNowPlayingOpen && (stageMode === "video" || stageMode === "split");
 
   return (
     <>
-      {/* Persistent YouTube Player Wrapper: stays mounted at all times so audio <-> video never reloads */}
+      {/* Persistent YouTube Player Wrapper: stays mounted inside viewport so Chrome never throttles audio */}
       <div
         className={
           showVideo
             ? stageMode === "split"
               ? "fixed z-40 left-4 md:left-[264px] right-4 lg:right-[42%] top-[76px] bottom-[104px] flex items-center justify-center pointer-events-auto transition-all duration-300"
               : "fixed z-40 left-4 md:left-[264px] right-4 xl:right-[336px] top-[76px] bottom-[104px] flex items-center justify-center pointer-events-auto transition-all duration-300"
-            : "fixed -left-[9999px] -top-[9999px] w-[320px] h-[180px] opacity-0 pointer-events-none"
+            : "fixed bottom-4 right-4 w-[220px] h-[124px] opacity-[0.002] pointer-events-none z-0 overflow-hidden"
         }
       >
         <div
           className={`w-full max-w-4xl aspect-video rounded-2xl overflow-hidden bg-black shadow-2xl border border-white/10 transition-transform duration-300 ${
-            showVideo ? "scale-100 opacity-100" : "scale-95 opacity-0"
+            showVideo ? "scale-100 opacity-100" : "scale-100"
           }`}
         >
-          <div id="st-youtube-player" className="w-full h-full" />
+          <div ref={ytHostRef} className="w-full h-full" />
         </div>
       </div>
 
