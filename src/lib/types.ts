@@ -13,6 +13,11 @@ export interface TrackItem {
   lyricsUrl?: string | null;
 }
 
+export interface QueueEntry {
+  uid: string;
+  track: TrackItem;
+}
+
 export interface LyricsData {
   trackId: string;
   source: string;
@@ -27,4 +32,13 @@ export interface PlaylistItem {
   description?: string | null;
   coverUrl?: string | null;
   tracks: TrackItem[];
+}
+
+export interface MentalNoteItem {
+  id: string;
+  title: string;
+  tag: "Próxima Feature" | "Ideia" | "Em Progresso" | "Concluído";
+  description: string;
+  example?: string;
+  createdAt: string;
 }

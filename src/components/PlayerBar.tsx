@@ -278,14 +278,17 @@ export function PlayerBar() {
 
           <button
             onClick={() => setIsQueueOpen(!isQueueOpen)}
-            title="Fila de reprodução"
-            className={`hidden lg:inline-flex p-2 rounded-xl transition-all cursor-pointer ${
+            title="Fila de reprodução (Q)"
+            className={`relative inline-flex p-2 rounded-xl transition-all cursor-pointer ${
               isQueueOpen
-                ? "text-[#E11D48]"
+                ? "text-[#E11D48] bg-[#E11D48]/14"
                 : "text-[#8A8A93] hover:text-[#F5F5F7] hover:bg-white/[0.06]"
             }`}
           >
             <ListMusic className="w-[17px] h-[17px]" />
+            {isQueueOpen && (
+              <span className="absolute bottom-1 left-1/2 -translate-x-1/2 w-1 h-1 rounded-full bg-[#E11D48]" />
+            )}
           </button>
 
           <div className="hidden sm:flex items-center gap-2 ml-1">
