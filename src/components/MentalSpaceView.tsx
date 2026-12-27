@@ -6,12 +6,20 @@ import { Brain, CheckCircle2, GitBranch, Plus, Trash2 } from "lucide-react";
 import type { MentalNoteItem } from "@/lib/types";
 
 const STORAGE_KEY = "st_mental_space_v1";
+const COMPLETED_WAVE_1_KEY = "st_mental_space_wave1_done";
+const COMPLETED_WAVE_2_KEY = "st_mental_space_wave2_done";
+const COMPLETED_WAVE_1_IDS = new Set([
+  "branching-playlists-1",
+  "shuffle-play-playlist-1",
+  "context-menu-track-1",
+]);
+const COMPLETED_WAVE_2_IDS = new Set(["desktop-app-1"]);
 
 const DEFAULT_NOTES: MentalNoteItem[] = [
   {
     id: "branching-playlists-1",
     title: "Ramificação de Playlist (Playlist Branching / Filtro Interno)",
-    tag: "Próxima Feature",
+    tag: "Concluído",
     description:
       "Permitir que uma única playlist principal possua ramificações (sub-filtros salvos) em vez de obrigar o usuário a manter duas playlists quase idênticas na biblioteca.",
     example:
@@ -21,7 +29,7 @@ const DEFAULT_NOTES: MentalNoteItem[] = [
   {
     id: "shuffle-play-playlist-1",
     title: "Ordem aleatória ao tocar uma playlist",
-    tag: "Próxima Feature",
+    tag: "Concluído",
     description:
       "Ao iniciar uma playlist, oferecer a opção de tocá-la em ordem aleatória (botão Aleatório no cabeçalho da playlist, ao lado do Reproduzir). A fila gerada já deve vir embaralhada, sem repetir faixas até acabar a lista.",
     createdAt: "2026-12-27",
@@ -29,7 +37,7 @@ const DEFAULT_NOTES: MentalNoteItem[] = [
   {
     id: "context-menu-track-1",
     title: "Menu de botão direito nas faixas",
-    tag: "Próxima Feature",
+    tag: "Concluído",
     description:
       "Ao clicar com o botão direito em uma faixa, abrir um menu de contexto com: Adicionar a uma playlist (submenu), Adicionar à fila, Tocar a seguir e Adicionar às Músicas Curtidas da biblioteca.",
     createdAt: "2026-12-27",
@@ -37,9 +45,9 @@ const DEFAULT_NOTES: MentalNoteItem[] = [
   {
     id: "desktop-app-1",
     title: "Soundtrack como aplicativo desktop",
-    tag: "Próxima Feature",
+    tag: "Concluído",
     description:
-      "Empacotar o Soundtrack como app desktop instalável (janela própria, ícone na barra de tarefas, atalhos de mídia), igual ao Spotify atual. Opções: Tauri (leve) ou Electron (mais compatível com o player do YouTube).",
+      "Aplicativo desktop Electron com janela própria sem bordas (barra de título integrada), ícone na barra de tarefas e bandeja do sistema, controles na prévia da barra de tarefas do Windows, atalhos globais de teclas de mídia, MediaSession API e empacotamento standalone com instalador Windows (.exe).",
     createdAt: "2026-12-27",
   },
   {
@@ -63,14 +71,27 @@ export function MentalSpaceView() {
   useEffect(() => {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
+      const wave1Migrated = localStorage.getItem(COMPLETED_WAVE_1_KEY) === "1";
+      const wave2Migrated = localStorage.getItem(COMPLETED_WAVE_2_KEY) === "1";
       if (raw) {
         const parsed = JSON.parse(raw) as MentalNoteItem[];
         if (Array.isArray(parsed) && parsed.length > 0) {
-          // Ensure every built-in note is present (new defaults get merged into saved lists)
           const savedIds = new Set(parsed.map((n) => n.id));
           const missingDefaults = DEFAULT_NOTES.filter((d) => !savedIds.has(d.id));
-          setNotes([...parsed, ...missingDefaults]);
+          const merged = [...parsed, ...missingDefaults].map((n) => {
+            const shouldMarkDone =
+              (!wave1Migrated && COMPLETED_WAVE_1_IDS.has(n.id)) ||
+              (!wave2Migrated && COMPLETED_WAVE_2_IDS.has(n.id));
+            return shouldMarkDone ? { ...n, tag: "Concluído" as const } : n;
+          });
+          setNotes(merged);
         }
+      }
+      if (!wave1Migrated) {
+        localStorage.setItem(COMPLETED_WAVE_1_KEY, "1");
+      }
+      if (!wave2Migrated) {
+        localStorage.setItem(COMPLETED_WAVE_2_KEY, "1");
       }
     } catch {
       // ignore storage error
