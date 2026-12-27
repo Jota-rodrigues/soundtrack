@@ -1,0 +1,505 @@
+const {
+  app,
+  BrowserWindow,
+  Menu,
+  Tray,
+  globalShortcut,
+  ipcMain,
+  nativeImage,
+  shell,
+} = require("electron");
+const { spawn } = require("node:child_process");
+const fs = require("node:fs");
+const http = require("node:http");
+const net = require("node:net");
+const path = require("node:path");
+
+const PREFERRED_PORT = 47291;
+const HOST = "127.0.0.1";
+
+let mainWindow = null;
+let tray = null;
+let serverProcess = null;
+let isQuitting = false;
+let playbackState = {
+  title: "",
+  artist: "",
+  isPlaying: false,
+  hasTrack: false,
+};
+
+// Keep audio, YouTube IFrame playback, and queue transitions active when minimized/in tray
+app.commandLine.appendSwitch("autoplay-policy", "no-user-gesture-required");
+app.commandLine.appendSwitch("disable-background-timer-throttling");
+app.commandLine.appendSwitch("disable-renderer-backgrounding");
+
+if (process.platform === "win32") {
+  app.setAppUserModelId("com.soundtrack.desktop");
+}
+
+const gotSingleInstanceLock = app.requestSingleInstanceLock();
+if (!gotSingleInstanceLock) {
+  app.quit();
+  process.exit(0);
+}
+
+app.on("second-instance", () => {
+  showMainWindow();
+});
+
+function assetPath(filename) {
+  return path.join(__dirname, "assets", filename);
+}
+
+function getWindowIconPath() {
+  return process.platform === "win32" ? assetPath("icon.ico") : assetPath("icon.png");
+}
+
+function showMainWindow() {
+  if (!mainWindow) return;
+  if (mainWindow.isMinimized()) {
+    mainWindow.restore();
+  }
+  if (!mainWindow.isVisible()) {
+    mainWindow.show();
+  }
+  mainWindow.focus();
+  updateTaskbarButtons();
+}
+
+function sendMediaCommand(command) {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  mainWindow.webContents.send("player:media-command", command);
+}
+
+function updateTrayMenu() {
+  if (!tray) return;
+
+  const trackLabel = playbackState.hasTrack && playbackState.title
+    ? `${playbackState.isPlaying ? "Tocando" : "Pausada"}: ${playbackState.title}${
+        playbackState.artist ? ` — ${playbackState.artist}` : ""
+      }`
+    : "Soundtrack";
+
+  tray.setToolTip(trackLabel.slice(0, 120));
+
+  const menu = Menu.buildFromTemplate([
+    {
+      label: trackLabel.slice(0, 64),
+      enabled: false,
+    },
+    { type: "separator" },
+    {
+      label: playbackState.isPlaying ? "Pausar" : "Reproduzir",
+      enabled: playbackState.hasTrack,
+      click: () => sendMediaCommand("play-pause"),
+    },
+    {
+      label: "Próxima faixa",
+      enabled: playbackState.hasTrack,
+      click: () => sendMediaCommand("next"),
+    },
+    {
+      label: "Faixa anterior",
+      enabled: playbackState.hasTrack,
+      click: () => sendMediaCommand("prev"),
+    },
+    { type: "separator" },
+    {
+      label: "Abrir Soundtrack",
+      click: () => showMainWindow(),
+    },
+    {
+      label: "Sair do Soundtrack",
+      click: () => {
+        isQuitting = true;
+        app.quit();
+      },
+    },
+  ]);
+
+  tray.setContextMenu(menu);
+}
+
+function updateTaskbarButtons() {
+  if (!mainWindow || mainWindow.isDestroyed() || process.platform !== "win32") return;
+
+  try {
+    const prevImg = nativeImage.createFromPath(assetPath("thumbar-prev.png"));
+    const playPauseImg = nativeImage.createFromPath(
+      assetPath(playbackState.isPlaying ? "thumbar-pause.png" : "thumbar-play.png")
+    );
+    const nextImg = nativeImage.createFromPath(assetPath("thumbar-next.png"));
+
+    mainWindow.setThumbarButtons([
+      {
+        tooltip: "Faixa anterior",
+        icon: prevImg,
+        flags: playbackState.hasTrack ? ["enabled"] : ["disabled"],
+        click: () => sendMediaCommand("prev"),
+      },
+      {
+        tooltip: playbackState.isPlaying ? "Pausar" : "Reproduzir",
+        icon: playPauseImg,
+        flags: playbackState.hasTrack ? ["enabled"] : ["disabled"],
+        click: () => sendMediaCommand("play-pause"),
+      },
+      {
+        tooltip: "Próxima faixa",
+        icon: nextImg,
+        flags: playbackState.hasTrack ? ["enabled"] : ["disabled"],
+        click: () => sendMediaCommand("next"),
+      },
+    ]);
+  } catch {
+    // Ignore thumbar errors if window is closing or icon missing
+  }
+}
+
+function createTray() {
+  if (tray) return;
+  const trayIcon = nativeImage.createFromPath(assetPath("tray.png"));
+  tray = new Tray(trayIcon);
+  tray.on("click", () => {
+    if (!mainWindow) return;
+    if (mainWindow.isVisible() && !mainWindow.isMinimized() && mainWindow.isFocused()) {
+      mainWindow.hide();
+    } else {
+      showMainWindow();
+    }
+  });
+  tray.on("double-click", () => showMainWindow());
+  updateTrayMenu();
+}
+
+function registerGlobalMediaKeys() {
+  const shortcuts = [
+    ["MediaPlayPause", () => sendMediaCommand("play-pause")],
+    ["MediaNextTrack", () => sendMediaCommand("next")],
+    ["MediaPreviousTrack", () => sendMediaCommand("prev")],
+    ["MediaStop", () => sendMediaCommand("stop")],
+  ];
+
+  for (const [accelerator, handler] of shortcuts) {
+    try {
+      globalShortcut.register(accelerator, handler);
+    } catch {
+      // Ignore if OS or another media app exclusively grabbed the shortcut
+    }
+  }
+}
+
+function checkPortAvailable(port) {
+  return new Promise((resolve) => {
+    const tester = net
+      .createServer()
+      .once("error", () => resolve(false))
+      .once("listening", () => {
+        tester.close(() => resolve(true));
+      })
+      .listen(port, HOST);
+  });
+}
+
+function getEphemeralPort() {
+  return new Promise((resolve, reject) => {
+    const srv = net.createServer();
+    srv.unref();
+    srv.on("error", reject);
+    srv.listen(0, HOST, () => {
+      const addr = srv.address();
+      const port = typeof addr === "object" && addr ? addr.port : PREFERRED_PORT;
+      srv.close(() => resolve(port));
+    });
+  });
+}
+
+async function resolvePort() {
+  if (await checkPortAvailable(PREFERRED_PORT)) {
+    return PREFERRED_PORT;
+  }
+  return getEphemeralPort();
+}
+
+function waitForServer(url, timeoutMs = 45000) {
+  const start = Date.now();
+  return new Promise((resolve, reject) => {
+    const probe = () => {
+      const req = http.get(url, (res) => {
+        res.resume();
+        if (res.statusCode && res.statusCode < 500) {
+          resolve();
+        } else {
+          retry();
+        }
+      });
+      req.on("error", retry);
+      req.setTimeout(1500, () => {
+        req.destroy();
+        retry();
+      });
+    };
+
+    const retry = () => {
+      if (Date.now() - start > timeoutMs) {
+        reject(new Error(`Timeout waiting for local Soundtrack server at ${url}`));
+        return;
+      }
+      setTimeout(probe, 250);
+    };
+
+    probe();
+  });
+}
+
+function toPrismaFileUrl(filePath) {
+  return `file:${filePath.replace(/\\/g, "/")}`;
+}
+
+function ensurePackagedDatabase() {
+  const userDbPath = path.join(app.getPath("userData"), "soundtrack.db");
+  if (!fs.existsSync(userDbPath)) {
+    const seededDb = path.join(process.resourcesPath, "prisma", "dev.db");
+    fs.mkdirSync(path.dirname(userDbPath), { recursive: true });
+    if (fs.existsSync(seededDb)) {
+      fs.copyFileSync(seededDb, userDbPath);
+    }
+  }
+  return userDbPath;
+}
+
+async function startBackendServer() {
+  if (process.env.SOUNDTRACK_DEV_URL) {
+    const url = process.env.SOUNDTRACK_DEV_URL;
+    await waitForServer(url);
+    return url;
+  }
+
+  const isProd = app.isPackaged || process.env.SOUNDTRACK_DESKTOP_PROD === "1";
+  const port = await resolvePort();
+  const baseUrl = `http://${HOST}:${port}`;
+
+  if (isProd) {
+    const standaloneDir = app.isPackaged
+      ? path.join(process.resourcesPath, "standalone")
+      : path.join(__dirname, "..", ".desktop-stage", "standalone");
+
+    const serverEntry = path.join(standaloneDir, "server.js");
+    if (!fs.existsSync(serverEntry)) {
+      throw new Error(
+        `Standalone server not found at ${serverEntry}. Run "npm run desktop:prepare" first.`
+      );
+    }
+
+    const dbPath = app.isPackaged
+      ? ensurePackagedDatabase()
+      : path.join(__dirname, "..", "prisma", "dev.db");
+
+    serverProcess = spawn(process.execPath, [serverEntry], {
+      cwd: standaloneDir,
+      env: {
+        ...process.env,
+        ELECTRON_RUN_AS_NODE: "1",
+        NODE_ENV: "production",
+        PORT: String(port),
+        HOSTNAME: HOST,
+        DATABASE_URL: toPrismaFileUrl(dbPath),
+      },
+      stdio: ["ignore", "pipe", "pipe"],
+      windowsHide: true,
+    });
+  } else {
+    const projectRoot = path.join(__dirname, "..");
+    const nextBin = path.join(projectRoot, "node_modules", "next", "dist", "bin", "next");
+    serverProcess = spawn(
+      process.execPath,
+      [nextBin, "dev", "--port", String(port), "--hostname", HOST],
+      {
+        cwd: projectRoot,
+        env: {
+          ...process.env,
+          ELECTRON_RUN_AS_NODE: "1",
+        },
+        stdio: ["ignore", "pipe", "pipe"],
+        windowsHide: true,
+      }
+    );
+  }
+
+  serverProcess.stdout?.on("data", (chunk) => {
+    if (!app.isPackaged) process.stdout.write(`[next] ${chunk}`);
+  });
+  serverProcess.stderr?.on("data", (chunk) => {
+    if (!app.isPackaged) process.stderr.write(`[next] ${chunk}`);
+  });
+  serverProcess.on("exit", (code) => {
+    if (!isQuitting && code !== 0 && code !== null) {
+      console.error(`Soundtrack backend exited unexpectedly with code ${code}`);
+    }
+  });
+
+  await waitForServer(baseUrl, 60000);
+  return baseUrl;
+}
+
+function stopBackendServer() {
+  if (!serverProcess) return;
+  try {
+    serverProcess.kill();
+  } catch {
+    // ignore
+  }
+  serverProcess = null;
+}
+
+function isAllowedExternalUrl(url) {
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === "https:" || parsed.protocol === "http:";
+  } catch {
+    return false;
+  }
+}
+
+async function createWindow(startUrl) {
+  mainWindow = new BrowserWindow({
+    width: 1360,
+    height: 860,
+    minWidth: 940,
+    minHeight: 620,
+    show: false,
+    frame: false,
+    backgroundColor: "#0A0A0C",
+    title: "Soundtrack",
+    icon: getWindowIconPath(),
+    webPreferences: {
+      preload: path.join(__dirname, "preload.cjs"),
+      contextIsolation: true,
+      nodeIntegration: false,
+      backgroundThrottling: false,
+    },
+  });
+
+  mainWindow.setMenuBarVisibility(false);
+
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    if (isAllowedExternalUrl(url)) {
+      shell.openExternal(url);
+    }
+    return { action: "deny" };
+  });
+
+  mainWindow.on("maximize", () => {
+    mainWindow?.webContents.send("window:maximized-changed", true);
+  });
+  mainWindow.on("unmaximize", () => {
+    mainWindow?.webContents.send("window:maximized-changed", false);
+  });
+
+  mainWindow.on("close", (event) => {
+    if (!isQuitting && tray) {
+      event.preventDefault();
+      mainWindow?.hide();
+    }
+  });
+
+  mainWindow.on("show", () => {
+    updateTaskbarButtons();
+  });
+
+  mainWindow.once("ready-to-show", () => {
+    mainWindow?.show();
+    updateTaskbarButtons();
+  });
+
+  await mainWindow.loadURL(startUrl);
+}
+
+// IPC handlers
+ipcMain.on("window:minimize", () => {
+  mainWindow?.minimize();
+});
+
+ipcMain.on("window:toggle-maximize", () => {
+  if (!mainWindow) return;
+  if (mainWindow.isMaximized()) {
+    mainWindow.unmaximize();
+  } else {
+    mainWindow.maximize();
+  }
+});
+
+ipcMain.on("window:close", () => {
+  if (!mainWindow) return;
+  if (tray && !isQuitting) {
+    mainWindow.hide();
+  } else {
+    mainWindow.close();
+  }
+});
+
+ipcMain.on("app:quit", () => {
+  isQuitting = true;
+  app.quit();
+});
+
+ipcMain.handle("window:is-maximized", () => {
+  return mainWindow ? mainWindow.isMaximized() : false;
+});
+
+ipcMain.on("player:state-sync", (_event, state) => {
+  if (!state || typeof state !== "object") return;
+  playbackState = {
+    title: typeof state.title === "string" ? state.title : "",
+    artist: typeof state.artist === "string" ? state.artist : "",
+    isPlaying: Boolean(state.isPlaying),
+    hasTrack: Boolean(state.hasTrack),
+  };
+
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    const winTitle =
+      playbackState.hasTrack && playbackState.title
+        ? `${playbackState.title}${
+            playbackState.artist ? ` — ${playbackState.artist}` : ""
+          } · Soundtrack`
+        : "Soundtrack";
+    mainWindow.setTitle(winTitle);
+  }
+
+  updateTrayMenu();
+  updateTaskbarButtons();
+});
+
+app.whenReady().then(async () => {
+  try {
+    createTray();
+    registerGlobalMediaKeys();
+    const startUrl = await startBackendServer();
+    await createWindow(startUrl);
+  } catch (err) {
+    console.error("Failed to launch Soundtrack Desktop:", err);
+    stopBackendServer();
+    app.quit();
+  }
+});
+
+app.on("activate", () => {
+  if (mainWindow) {
+    showMainWindow();
+  }
+});
+
+app.on("before-quit", () => {
+  isQuitting = true;
+});
+
+app.on("will-quit", () => {
+  globalShortcut.unregisterAll();
+  stopBackendServer();
+});
+
+app.on("window-all-closed", () => {
+  if (process.platform !== "darwin" && isQuitting) {
+    app.quit();
+  }
+});
