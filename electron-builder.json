@@ -1,0 +1,55 @@
+{
+  "appId": "com.soundtrack.desktop",
+  "productName": "Soundtrack",
+  "copyright": "Copyright © 2026 Soundtrack",
+  "asar": true,
+  "afterPack": "scripts/after-pack.cjs",
+  "directories": {
+    "output": "dist-desktop",
+    "buildResources": "electron/assets"
+  },
+  "files": [
+    "electron/**/*",
+    "package.json",
+    "!node_modules/**/*",
+    "!**/*.tsbuildinfo"
+  ],
+  "extraResources": [
+    {
+      "from": ".desktop-stage/standalone",
+      "to": "standalone",
+      "filter": ["**/*"]
+    },
+    {
+      "from": ".desktop-stage/prisma",
+      "to": "prisma",
+      "filter": ["**/*"]
+    }
+  ],
+  "win": {
+    "target": [
+      {
+        "target": "nsis",
+        "arch": ["x64"]
+      },
+      {
+        "target": "portable",
+        "arch": ["x64"]
+      }
+    ],
+    "icon": "electron/assets/icon.ico"
+  },
+  "nsis": {
+    "artifactName": "Soundtrack-Setup-${version}-${arch}.${ext}",
+    "oneClick": false,
+    "allowToChangeInstallationDirectory": true,
+    "createDesktopShortcut": true,
+    "createStartMenuShortcut": true,
+    "shortcutName": "Soundtrack",
+    "installerIcon": "electron/assets/icon.ico",
+    "uninstallerIcon": "electron/assets/icon.ico"
+  },
+  "portable": {
+    "artifactName": "Soundtrack-Portable-${version}-${arch}.${ext}"
+  }
+}

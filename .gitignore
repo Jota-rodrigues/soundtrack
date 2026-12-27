@@ -43,3 +43,7 @@ next-env.d.ts
 # sqlite database
 /prisma/*.db
 /prisma/*.db-journal
+
+# desktop build artifacts
+/.desktop-stage/
+/dist-desktop/

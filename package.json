@@ -2,11 +2,20 @@
   "name": "soundtrack",
   "version": "0.1.0",
   "private": true,
+  "description": "Soundtrack Desktop — Music. Lyrics. Videos. All in one.",
+  "author": "Soundtrack",
+  "main": "electron/main.cjs",
   "scripts": {
     "dev": "node node_modules/next/dist/bin/next dev",
     "build": "node node_modules/next/dist/bin/next build --webpack",
     "start": "node node_modules/next/dist/bin/next start",
-    "lint": "node node_modules/eslint/bin/eslint.js"
+    "lint": "node node_modules/eslint/bin/eslint.js",
+    "desktop:icons": "node scripts/generate-desktop-icons.mjs",
+    "desktop:dev": "electron .",
+    "desktop:prepare": "npm run build && node scripts/prepare-desktop-standalone.mjs",
+    "desktop:start": "npm run desktop:prepare && node scripts/run-desktop-prod.mjs",
+    "desktop:pack": "npm run desktop:prepare && electron-builder --dir",
+    "desktop:dist": "npm run desktop:prepare && electron-builder --win"
   },
   "dependencies": {
     "@prisma/client": "^6.19.3",
@@ -18,10 +27,13 @@
     "react-dom": "19.3.1"
   },
   "devDependencies": {
+    "@tailwindcss/postcss": "^4.3.3",
     "@tailwindcss/turbopack": "4.3.3",
     "@types/node": "^20",
     "@types/react": "^19",
     "@types/react-dom": "^19",
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
     "eslint": "^10",
     "eslint-config-next": "16.5.3",
     "prisma": "^6.19.3",
