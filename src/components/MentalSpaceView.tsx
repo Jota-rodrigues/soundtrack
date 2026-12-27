@@ -18,6 +18,38 @@ const DEFAULT_NOTES: MentalNoteItem[] = [
       'Exemplo prático: A playlist "Play" (50 faixas) é a playlist "Raps" (93 faixas) com algumas músicas a menos. Com a Ramificação, existirá apenas "Raps" na biblioteca, com um seletor rápido de ramificação [Completa • Play] funcionando como um filtro inteligente.',
     createdAt: "2026-12-27",
   },
+  {
+    id: "shuffle-play-playlist-1",
+    title: "Ordem aleatória ao tocar uma playlist",
+    tag: "Próxima Feature",
+    description:
+      "Ao iniciar uma playlist, oferecer a opção de tocá-la em ordem aleatória (botão Aleatório no cabeçalho da playlist, ao lado do Reproduzir). A fila gerada já deve vir embaralhada, sem repetir faixas até acabar a lista.",
+    createdAt: "2026-12-27",
+  },
+  {
+    id: "context-menu-track-1",
+    title: "Menu de botão direito nas faixas",
+    tag: "Próxima Feature",
+    description:
+      "Ao clicar com o botão direito em uma faixa, abrir um menu de contexto com: Adicionar a uma playlist (submenu), Adicionar à fila, Tocar a seguir e Adicionar às Músicas Curtidas da biblioteca.",
+    createdAt: "2026-12-27",
+  },
+  {
+    id: "desktop-app-1",
+    title: "Soundtrack como aplicativo desktop",
+    tag: "Próxima Feature",
+    description:
+      "Empacotar o Soundtrack como app desktop instalável (janela própria, ícone na barra de tarefas, atalhos de mídia), igual ao Spotify atual. Opções: Tauri (leve) ou Electron (mais compatível com o player do YouTube).",
+    createdAt: "2026-12-27",
+  },
+  {
+    id: "mobile-app-1",
+    title: "Versão mobile do Soundtrack (APK)",
+    tag: "Próxima Feature",
+    description:
+      "Criar a versão mobile com .apk para Android. Caminho provável: PWA instalável primeiro, depois empacotar com Capacitor (ou TWA) para gerar o APK, com reprodução em segundo plano e layout responsivo de toque.",
+    createdAt: "2026-12-27",
+  },
 ];
 
 export function MentalSpaceView() {
@@ -34,9 +66,10 @@ export function MentalSpaceView() {
       if (raw) {
         const parsed = JSON.parse(raw) as MentalNoteItem[];
         if (Array.isArray(parsed) && parsed.length > 0) {
-          // Ensure the core Playlist Branching note is always present
-          const hasBranching = parsed.some((n) => n.id === "branching-playlists-1");
-          setNotes(hasBranching ? parsed : [DEFAULT_NOTES[0], ...parsed]);
+          // Ensure every built-in note is present (new defaults get merged into saved lists)
+          const savedIds = new Set(parsed.map((n) => n.id));
+          const missingDefaults = DEFAULT_NOTES.filter((d) => !savedIds.has(d.id));
+          setNotes([...parsed, ...missingDefaults]);
         }
       }
     } catch {
