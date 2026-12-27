@@ -14,6 +14,7 @@ function ReorderableQueueRow({
   onMoveUp,
   onMoveDown,
   onRemove,
+  onContextMenu,
 }: {
   entry: QueueEntry;
   isFirst: boolean;
@@ -22,6 +23,7 @@ function ReorderableQueueRow({
   onMoveUp: () => void;
   onMoveDown: () => void;
   onRemove: () => void;
+  onContextMenu: (e: React.MouseEvent) => void;
 }) {
   const controls = useDragControls();
 
@@ -31,6 +33,7 @@ function ReorderableQueueRow({
       id={entry.uid}
       dragListener={false}
       dragControls={controls}
+      onContextMenu={onContextMenu}
       className="flex items-center gap-2.5 p-2 rounded-[12px] bg-transparent hover:bg-white/[0.06] transition-colors group select-none"
     >
       {/* Drag Handle */}
@@ -113,6 +116,7 @@ export function QueuePanel() {
     moveQueueEntry,
     removeFromQueue,
     clearQueue,
+    openTrackContextMenu,
   } = usePlayer();
   const [tab, setTab] = useState<"queue" | "history">("queue");
 
@@ -161,7 +165,10 @@ export function QueuePanel() {
                 <p className="text-[13px] font-bold text-[#F5F5F7] mb-2.5 px-1">
                   Tocando agora
                 </p>
-                <div className="flex items-center gap-3 p-2.5 rounded-[14px] bg-white/[0.05] ring-1 ring-white/[0.07]">
+                <div
+                  onContextMenu={(e) => openTrackContextMenu(e, currentTrack)}
+                  className="flex items-center gap-3 p-2.5 rounded-[14px] bg-white/[0.05] ring-1 ring-white/[0.07]"
+                >
                   <img
                     src={currentTrack.coverUrl}
                     alt={currentTrack.title}
@@ -227,6 +234,11 @@ export function QueuePanel() {
                       onMoveUp={() => moveQueueEntry(entry.uid, "up")}
                       onMoveDown={() => moveQueueEntry(entry.uid, "down")}
                       onRemove={() => removeFromQueue(entry.uid)}
+                      onContextMenu={(e) =>
+                        openTrackContextMenu(e, entry.track, {
+                          queueEntryUid: entry.uid,
+                        })
+                      }
                     />
                   ))}
                 </Reorder.Group>
@@ -244,6 +256,7 @@ export function QueuePanel() {
                 <button
                   key={`${track.id}-hist-${idx}`}
                   onClick={() => playTrack(track)}
+                  onContextMenu={(e) => openTrackContextMenu(e, track)}
                   className="w-full flex items-center gap-3 p-2 rounded-[12px] hover:bg-white/[0.05] transition-colors text-left cursor-pointer"
                 >
                   <img

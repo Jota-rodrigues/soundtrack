@@ -1,7 +1,7 @@
 "use client";
 
 import React from "react";
-import { BarChart3, Brain, Heart, Home, Library, Plus, Search } from "lucide-react";
+import { BarChart3, Brain, GitBranch, Heart, Home, Library, Plus, Search } from "lucide-react";
 import { usePlayer } from "@/context/PlayerContext";
 import { SoundtrackLogo } from "./SoundtrackLogo";
 
@@ -121,12 +121,17 @@ export function Sidebar({ activeView, onNavigate, onOpenNewPlaylist }: SidebarPr
                   alt={pl.name}
                   className="w-11 h-11 rounded-[10px] object-cover aspect-square shrink-0 bg-[#0A0A0C] ring-1 ring-white/[0.08]"
                 />
-                <div className="min-w-0">
+                <div className="min-w-0 flex-1">
                   <p className="text-[14px] font-semibold tracking-[-0.01em] text-[#F5F5F7] truncate">
                     {pl.name}
                   </p>
-                  <p className="text-[12px] text-[#8A8A93] truncate">
-                    Playlist • {pl.tracks.length} faixas
+                  <p className="text-[12px] text-[#8A8A93] truncate flex items-center gap-1.5">
+                    <span>{pl.tracks.length} faixas</span>
+                    {pl.branches && pl.branches.length > 0 && (
+                      <span className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-[#FB7185]">
+                        • <GitBranch className="w-3 h-3" /> {pl.branches.length}
+                      </span>
+                    )}
                   </p>
                 </div>
               </button>

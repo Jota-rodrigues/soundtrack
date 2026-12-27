@@ -109,6 +109,7 @@ export function PlayerBar() {
     setIsNowPlayingOpen,
     setIsQueueOpen,
     toggleLike,
+    openTrackContextMenu,
   } = usePlayer();
 
   const progress = duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0;
@@ -117,7 +118,12 @@ export function PlayerBar() {
     <footer className="px-2.5 pb-2.5 pt-1 shrink-0 z-50">
       <div className="h-[80px] rounded-[22px] bg-[#141418]/82 backdrop-blur-2xl ring-1 ring-white/[0.09] shadow-[0_20px_50px_rgba(0,0,0,0.72),inset_0_1px_0_0_rgba(255,255,255,0.07)] px-4 sm:px-6 flex items-center justify-between gap-4">
         {/* Left: Track info & 1:1 Album Art */}
-        <div className="flex items-center gap-3.5 w-[30%] min-w-[170px]">
+        <div
+          onContextMenu={(e) => {
+            if (currentTrack) openTrackContextMenu(e, currentTrack);
+          }}
+          className="flex items-center gap-3.5 w-[30%] min-w-[170px]"
+        >
           {currentTrack ? (
             <>
               <button
