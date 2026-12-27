@@ -1,20 +1,29 @@
 "use client";
 
 import React, { useEffect, useMemo, useState } from "react";
-import { motion } from "framer-motion";
+import { AnimatePresence, motion } from "framer-motion";
 import {
+  Check,
+  GitBranch,
+  GitMerge,
   Heart,
   ListPlus,
   Loader2,
   Mic2,
+  MoreHorizontal,
   Pause,
+  Pencil,
   Play,
   PlaySquare,
   Plus,
   Search,
+  Shuffle,
+  SlidersHorizontal,
+  Trash2,
+  X,
 } from "lucide-react";
 import { usePlayer } from "@/context/PlayerContext";
-import type { TrackItem } from "@/lib/types";
+import type { PlaylistItem, TrackItem } from "@/lib/types";
 import { InteractiveWaveCanvas } from "./InteractiveWaveCanvas";
 import { MentalSpaceView } from "./MentalSpaceView";
 import type { AppView } from "./Sidebar";
@@ -65,23 +74,48 @@ export function MainWorkspace({
   const {
     tracks,
     playlists,
-    setPlaylists,
     currentTrack,
     isPlaying,
     lyrics,
     playTrack,
+    playListSequential,
+    playListShuffled,
     togglePlay,
     addToQueue,
     toggleLike,
     setStageMode,
     setIsNowPlayingOpen,
+    openTrackContextMenu,
+    createBranch,
+    absorbPlaylistAsBranch,
+    updateBranch,
+    deleteBranch,
   } = usePlayer();
 
   const [query, setQuery] = useState("");
   const [searchResults, setSearchResults] = useState<TrackItem[]>([]);
   const [searching, setSearching] = useState(false);
-  const [addingTrackId, setAddingTrackId] = useState<string | null>(null);
   const [greeting, setGreeting] = useState("Bem-vindo");
+
+  // Playlist Branching UI states
+  const [selectedBranchByPlaylist, setSelectedBranchByPlaylist] = useState<
+    Record<string, string | null>
+  >({});
+  const [isEditingBranch, setIsEditingBranch] = useState(false);
+  const [branchEditFilter, setBranchEditFilter] = useState("");
+  const [branchCreatorOpen, setBranchCreatorOpen] = useState(false);
+  const [branchCreatorMode, setBranchCreatorMode] = useState<"create" | "absorb">(
+    "create"
+  );
+  const [newBranchName, setNewBranchName] = useState("");
+  const [newBranchInitMode, setNewBranchInitMode] = useState<"all" | "empty">(
+    "all"
+  );
+  const [removeAbsorbedSource, setRemoveAbsorbedSource] = useState(true);
+  const [branchBusy, setBranchBusy] = useState(false);
+  const [branchError, setBranchError] = useState<string | null>(null);
+  const [renamingBranch, setRenamingBranch] = useState(false);
+  const [renameValue, setRenameValue] = useState("");
 
   useEffect(() => {
     const h = new Date().getHours();
@@ -90,7 +124,22 @@ export function MainWorkspace({
     else setGreeting("Boa noite");
   }, []);
 
+  // Reset transient branch editors when switching playlist view
+  const activePlaylistId =
+    activeView.type === "playlist" ? activeView.id : null;
+  useEffect(() => {
+    setIsEditingBranch(false);
+    setBranchEditFilter("");
+    setBranchCreatorOpen(false);
+    setBranchError(null);
+    setRenamingBranch(false);
+  }, [activePlaylistId]);
+
   const spotlightTrack = currentTrack ?? tracks[0] ?? null;
+  const likedTracks = useMemo(
+    () => tracks.filter((t) => t.isLiked),
+    [tracks]
+  );
 
   const lyricsSnippet = useMemo(() => {
     if (!lyrics?.plainLyrics) return null;
@@ -119,22 +168,6 @@ export function MainWorkspace({
     runSearch(query);
   };
 
-  const handleAddToPlaylist = async (playlistId: string, track: TrackItem) => {
-    await fetch(`/api/playlists/${playlistId}/tracks`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ trackId: track.id }),
-    });
-    setPlaylists((prev) =>
-      prev.map((pl) => {
-        if (pl.id !== playlistId) return pl;
-        if (pl.tracks.some((t) => t.id === track.id)) return pl;
-        return { ...pl, tracks: [...pl.tracks, track] };
-      })
-    );
-    setAddingTrackId(null);
-  };
-
   const openTrackInMode = (
     track: TrackItem,
     list: TrackItem[],
@@ -153,45 +186,94 @@ export function MainWorkspace({
     track: TrackItem,
     list: TrackItem[],
     index: number,
-    sourceName = "Catálogo"
+    sourceName = "Catálogo",
+    opts?: {
+      playlistId?: string;
+      branchId?: string;
+      branchEdit?: {
+        included: boolean;
+        onToggle: () => void;
+      };
+    }
   ) => {
     const isCurrent = currentTrack?.id === track.id;
+    const editInfo = opts?.branchEdit;
+
     return (
       <motion.div
         key={`${sourceName}-${track.id}-${index}`}
         initial={{ opacity: 0, y: 6 }}
         animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.22, delay: Math.min(index * 0.02, 0.16) }}
-        className={`group flex items-center gap-3.5 px-3.5 py-2.5 rounded-[14px] transition-colors ${
+        transition={{ duration: 0.2, delay: Math.min(index * 0.015, 0.14) }}
+        onContextMenu={(e) =>
+          openTrackContextMenu(e, track, {
+            list,
+            sourceName,
+            playlistId: opts?.playlistId,
+            branchId: opts?.branchId,
+          })
+        }
+        className={`group flex items-center gap-3.5 px-3.5 py-2.5 rounded-[14px] transition-all ${
           isCurrent ? "bg-white/[0.07]" : "hover:bg-white/[0.04]"
-        }`}
+        } ${editInfo && !editInfo.included ? "opacity-50 hover:opacity-80" : ""}`}
       >
-        <button
-          onClick={() => (isCurrent ? togglePlay() : playTrack(track, list, false, sourceName))}
-          className="w-6 text-center text-[12px] font-medium text-[#8A8A93] group-hover:text-[#F5F5F7] tabular-nums shrink-0 cursor-pointer"
-        >
-          {isCurrent && isPlaying ? (
-            <span className="inline-flex items-end gap-[2.5px] h-3.5">
-              <span className="w-[2.5px] h-full bg-[#E11D48] rounded-full animate-eq-1" />
-              <span className="w-[2.5px] h-full bg-[#E11D48] rounded-full animate-eq-2" />
-              <span className="w-[2.5px] h-full bg-[#E11D48] rounded-full animate-eq-3" />
-            </span>
-          ) : (
-            <span className="group-hover:hidden">{index + 1}</span>
-          )}
-          <Play className="w-3.5 h-3.5 hidden group-hover:inline fill-current text-[#F5F5F7]" />
-        </button>
+        {editInfo ? (
+          <button
+            type="button"
+            onClick={editInfo.onToggle}
+            title={
+              editInfo.included
+                ? "Incluída nesta ramificação (clique para ocultar)"
+                : "Oculta nesta ramificação (clique para incluir)"
+            }
+            className={`w-6 h-6 rounded-[8px] flex items-center justify-center transition-all shrink-0 cursor-pointer ${
+              editInfo.included
+                ? "bg-[#E11D48] text-white shadow-[0_2px_10px_rgba(225,29,72,0.45)]"
+                : "bg-white/[0.06] ring-1 ring-white/[0.16] text-transparent hover:ring-white/30"
+            }`}
+          >
+            <Check className="w-3.5 h-3.5 stroke-[2.6]" />
+          </button>
+        ) : (
+          <button
+            onClick={() =>
+              isCurrent
+                ? togglePlay()
+                : playTrack(track, list, false, sourceName)
+            }
+            className="w-6 text-center text-[12px] font-medium text-[#8A8A93] group-hover:text-[#F5F5F7] tabular-nums shrink-0 cursor-pointer"
+          >
+            {isCurrent && isPlaying ? (
+              <span className="inline-flex items-end gap-[2.5px] h-3.5">
+                <span className="w-[2.5px] h-full bg-[#E11D48] rounded-full animate-eq-1" />
+                <span className="w-[2.5px] h-full bg-[#E11D48] rounded-full animate-eq-2" />
+                <span className="w-[2.5px] h-full bg-[#E11D48] rounded-full animate-eq-3" />
+              </span>
+            ) : (
+              <span className="group-hover:hidden">{index + 1}</span>
+            )}
+            <Play className="w-3.5 h-3.5 hidden group-hover:inline fill-current text-[#F5F5F7]" />
+          </button>
+        )}
 
         <img
           src={track.coverUrl}
           alt={track.title}
-          onClick={() => playTrack(track, list, false, sourceName)}
+          onClick={() =>
+            editInfo
+              ? editInfo.onToggle()
+              : playTrack(track, list, false, sourceName)
+          }
           className="w-11 h-11 rounded-[10px] object-cover aspect-square shrink-0 cursor-pointer ring-1 ring-white/[0.09] shadow-sm"
         />
 
         <div
           className="min-w-0 flex-1 cursor-pointer"
-          onClick={() => playTrack(track, list, false, sourceName)}
+          onClick={() =>
+            editInfo
+              ? editInfo.onToggle()
+              : playTrack(track, list, false, sourceName)
+          }
         >
           <div className="flex items-center gap-2">
             <p
@@ -211,70 +293,719 @@ export function MainWorkspace({
           </p>
         </div>
 
-        {/* Clean Apple Music hover-revealed actions */}
-        <div className="flex items-center gap-1 relative">
+        {editInfo ? (
           <button
-            onClick={() => openTrackInMode(track, list, "video")}
-            title="Abrir Videoclipe no Palco"
-            className="p-2 rounded-lg text-[#8A8A93] opacity-0 group-hover:opacity-100 hover:text-[#F5F5F7] hover:bg-white/[0.08] transition-all cursor-pointer"
-          >
-            <PlaySquare className="w-4 h-4" />
-          </button>
-
-          <button
-            onClick={() => addToQueue(track)}
-            title="Adicionar à fila"
-            className="p-2 rounded-lg text-[#8A8A93] opacity-0 group-hover:opacity-100 hover:text-[#F5F5F7] hover:bg-white/[0.08] transition-all cursor-pointer"
-          >
-            <ListPlus className="w-4 h-4" />
-          </button>
-
-          <button
-            onClick={() => setAddingTrackId(addingTrackId === track.id ? null : track.id)}
-            title="Adicionar à playlist"
-            className="p-2 rounded-lg text-[#8A8A93] opacity-0 group-hover:opacity-100 hover:text-[#F5F5F7] hover:bg-white/[0.08] transition-all cursor-pointer"
-          >
-            <Plus className="w-4 h-4" />
-          </button>
-
-          <button
-            onClick={() => toggleLike(track.id)}
-            title="Curtir"
-            className={`p-2 rounded-lg hover:bg-white/[0.08] transition-all cursor-pointer ${
-              track.isLiked ? "opacity-100" : "opacity-0 group-hover:opacity-100"
+            type="button"
+            onClick={editInfo.onToggle}
+            className={`px-2.5 py-1 rounded-full text-[11px] font-semibold transition-colors cursor-pointer shrink-0 ${
+              editInfo.included
+                ? "bg-[#E11D48]/18 text-[#FB7185] ring-1 ring-[#E11D48]/40"
+                : "bg-white/[0.06] text-[#8A8A93] hover:text-white ring-1 ring-white/[0.1]"
             }`}
           >
-            <Heart
-              className={`w-4 h-4 ${
-                track.isLiked
-                  ? "fill-[#E11D48] text-[#E11D48]"
-                  : "text-[#8A8A93] hover:text-[#F5F5F7]"
-              }`}
-            />
+            {editInfo.included ? "Incluída" : "Oculta"}
           </button>
+        ) : (
+          <div className="flex items-center gap-1 relative">
+            <button
+              onClick={() => openTrackInMode(track, list, "video", sourceName)}
+              title="Abrir Videoclipe no Palco"
+              className="p-2 rounded-lg text-[#8A8A93] opacity-0 group-hover:opacity-100 hover:text-[#F5F5F7] hover:bg-white/[0.08] transition-all cursor-pointer"
+            >
+              <PlaySquare className="w-4 h-4" />
+            </button>
 
-          {addingTrackId === track.id && (
-            <div className="absolute right-0 top-10 z-40 w-52 rounded-[16px] bg-[#141418]/95 backdrop-blur-2xl ring-1 ring-white/[0.12] shadow-2xl p-1.5">
-              <p className="text-[11px] text-[#8A8A93] px-2.5 py-1.5 font-semibold">
-                Salvar na playlist
-              </p>
-              {playlists.map((pl) => (
-                <button
-                  key={pl.id}
-                  onClick={() => handleAddToPlaylist(pl.id, track)}
-                  className="w-full text-left px-2.5 py-2 text-xs font-medium text-[#F5F5F7] hover:bg-[#E11D48] rounded-[10px] truncate transition-colors cursor-pointer"
-                >
-                  {pl.name}
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
+            <button
+              onClick={() => addToQueue(track)}
+              title="Adicionar à fila"
+              className="p-2 rounded-lg text-[#8A8A93] opacity-0 group-hover:opacity-100 hover:text-[#F5F5F7] hover:bg-white/[0.08] transition-all cursor-pointer"
+            >
+              <ListPlus className="w-4 h-4" />
+            </button>
+
+            <button
+              onClick={() => toggleLike(track.id)}
+              title={track.isLiked ? "Remover das Curtidas" : "Curtir"}
+              className={`p-2 rounded-lg hover:bg-white/[0.08] transition-all cursor-pointer ${
+                track.isLiked ? "opacity-100" : "opacity-0 group-hover:opacity-100"
+              }`}
+            >
+              <Heart
+                className={`w-4 h-4 ${
+                  track.isLiked
+                    ? "fill-[#E11D48] text-[#E11D48]"
+                    : "text-[#8A8A93] hover:text-[#F5F5F7]"
+                }`}
+              />
+            </button>
+
+            <button
+              onClick={(e) =>
+                openTrackContextMenu(e, track, {
+                  list,
+                  sourceName,
+                  playlistId: opts?.playlistId,
+                  branchId: opts?.branchId,
+                })
+              }
+              title="Mais opções (ou clique com botão direito)"
+              className="p-2 rounded-lg text-[#8A8A93] opacity-0 group-hover:opacity-100 hover:text-[#F5F5F7] hover:bg-white/[0.08] transition-all cursor-pointer"
+            >
+              <MoreHorizontal className="w-4 h-4" />
+            </button>
+          </div>
+        )}
 
         <span className="text-[12.5px] font-medium text-[#8A8A93] w-11 text-right tabular-nums hidden sm:block">
           {formatDuration(track.durationSec)}
         </span>
       </motion.div>
+    );
+  };
+
+  const renderPlaylistView = (pl: PlaylistItem) => {
+    const branches = pl.branches ?? [];
+    const activeBranchId = selectedBranchByPlaylist[pl.id] ?? null;
+    const activeBranch =
+      branches.find((b) => b.id === activeBranchId) ?? null;
+
+    const activeBranchSet = new Set(activeBranch?.trackIds ?? []);
+    const visibleTracks = activeBranch
+      ? pl.tracks.filter((t) => activeBranchSet.has(t.id))
+      : pl.tracks;
+
+    const activeSourceName = activeBranch
+      ? `${pl.name} • ${activeBranch.name}`
+      : pl.name;
+
+    // Detect candidate playlists in library that look like a filtered cut of this playlist (e.g. "Play" inside "Raps")
+    const parentTrackSet = new Set(pl.tracks.map((t) => t.id));
+    const existingBranchNames = new Set(
+      branches.map((b) => b.name.toLowerCase())
+    );
+
+    const absorbCandidates = playlists
+      .filter(
+        (other) =>
+          other.id !== pl.id &&
+          !other.isSystem &&
+          other.tracks.length > 0 &&
+          !existingBranchNames.has(other.name.toLowerCase())
+      )
+      .map((other) => {
+        const sharedCount = other.tracks.filter((t) =>
+          parentTrackSet.has(t.id)
+        ).length;
+        const overlapRatio = sharedCount / other.tracks.length;
+        return { playlist: other, sharedCount, overlapRatio };
+      })
+      .sort((a, b) => b.overlapRatio - a.overlapRatio);
+
+    const topAutoSuggestion = absorbCandidates.find(
+      (c) =>
+        c.overlapRatio >= 0.6 &&
+        c.playlist.tracks.length <= pl.tracks.length
+    );
+
+    const selectBranch = (branchId: string | null) => {
+      setSelectedBranchByPlaylist((prev) => ({ ...prev, [pl.id]: branchId }));
+      setIsEditingBranch(false);
+      setBranchEditFilter("");
+      setRenamingBranch(false);
+    };
+
+    const handleCreateBranch = async (e: React.FormEvent) => {
+      e.preventDefault();
+      if (!newBranchName.trim()) return;
+      setBranchBusy(true);
+      setBranchError(null);
+      try {
+        const res = await createBranch(pl.id, {
+          name: newBranchName.trim(),
+          initialMode: newBranchInitMode,
+        });
+        if (res.error) {
+          setBranchError(res.error);
+          return;
+        }
+        setNewBranchName("");
+        setBranchCreatorOpen(false);
+        if (res.branchId) {
+          setSelectedBranchByPlaylist((prev) => ({
+            ...prev,
+            [pl.id]: res.branchId,
+          }));
+          setIsEditingBranch(true);
+        }
+      } finally {
+        setBranchBusy(false);
+      }
+    };
+
+    const handleAbsorb = async (
+      sourcePlaylistId: string,
+      removeOrig = true
+    ) => {
+      setBranchBusy(true);
+      setBranchError(null);
+      try {
+        const res = await absorbPlaylistAsBranch(
+          pl.id,
+          sourcePlaylistId,
+          removeOrig
+        );
+        if (res.error) {
+          setBranchError(res.error);
+          return;
+        }
+        setBranchCreatorOpen(false);
+        if (res.branchId) {
+          setSelectedBranchByPlaylist((prev) => ({
+            ...prev,
+            [pl.id]: res.branchId,
+          }));
+          setIsEditingBranch(false);
+        }
+      } finally {
+        setBranchBusy(false);
+      }
+    };
+
+    const handleRenameSubmit = async (e: React.FormEvent) => {
+      e.preventDefault();
+      if (!activeBranch || !renameValue.trim()) return;
+      await updateBranch(pl.id, activeBranch.id, { name: renameValue.trim() });
+      setRenamingBranch(false);
+    };
+
+    const handleDeleteActiveBranch = async () => {
+      if (!activeBranch) return;
+      const targetId = activeBranch.id;
+      selectBranch(null);
+      await deleteBranch(pl.id, targetId);
+    };
+
+    const editRows = isEditingBranch
+      ? pl.tracks.filter((t) => {
+          if (!branchEditFilter.trim()) return true;
+          const q = branchEditFilter.toLowerCase();
+          return (
+            t.title.toLowerCase().includes(q) ||
+            t.artist.toLowerCase().includes(q)
+          );
+        })
+      : [];
+
+    return (
+      <div className="space-y-6">
+        {/* Playlist Hero Header */}
+        <div className="flex flex-col sm:flex-row sm:items-end gap-6 p-7 rounded-[24px] bg-gradient-to-br from-[#E11D48]/18 via-[#1A1A20]/80 to-[#0A0A0C]/80 ring-1 ring-white/[0.09]">
+          <TiltCover
+            src={pl.coverUrl || "/assets/logos/app-icon.jpg"}
+            alt={pl.name}
+            className="w-36 h-36 sm:w-40 sm:h-40 rounded-[18px] shrink-0"
+          />
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-2 flex-wrap">
+              <p className="text-[11px] uppercase tracking-[0.14em] font-semibold text-[#8A8A93]">
+                Playlist Editorial
+              </p>
+              {activeBranch && (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#E11D48]/18 text-[#FB7185] ring-1 ring-[#E11D48]/40 text-[10.5px] font-semibold">
+                  <GitBranch className="w-3 h-3" />
+                  Ramificação: {activeBranch.name}
+                </span>
+              )}
+            </div>
+
+            <h1 className="text-3xl sm:text-4xl font-bold tracking-[-0.03em] text-[#F5F5F7] mt-1">
+              {pl.name}
+            </h1>
+
+            {pl.description && (
+              <p className="text-sm text-[#8A8A93] mt-1.5 max-w-xl">
+                {pl.description}
+              </p>
+            )}
+
+            <p className="text-xs text-[#8A8A93] mt-1.5">
+              {activeBranch
+                ? `${visibleTracks.length} de ${pl.tracks.length} faixas ativas na ramificação "${activeBranch.name}"`
+                : `${pl.tracks.length} faixas${
+                    branches.length > 0
+                      ? ` • ${branches.length} ${
+                          branches.length === 1 ? "ramificação" : "ramificações"
+                        }`
+                      : ""
+                  }`}
+            </p>
+
+            {/* Primary Playback Controls: Reproduzir + Aleatório */}
+            <div className="mt-4 flex flex-wrap items-center gap-2.5">
+              <button
+                type="button"
+                disabled={visibleTracks.length === 0}
+                onClick={() =>
+                  playListSequential(visibleTracks, activeSourceName)
+                }
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-[#E11D48] hover:bg-[#BE123C] disabled:opacity-40 text-xs font-semibold text-white shadow-[0_8px_24px_rgba(225,29,72,0.35)] transition-all active:scale-95 cursor-pointer"
+              >
+                <Play className="w-3.5 h-3.5 fill-current" />
+                Reproduzir ({visibleTracks.length})
+              </button>
+
+              <button
+                type="button"
+                disabled={visibleTracks.length === 0}
+                onClick={() =>
+                  playListShuffled(visibleTracks, activeSourceName)
+                }
+                title="Embaralhar todas as faixas na fila sem repetição"
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-white/[0.08] hover:bg-white/[0.14] disabled:opacity-40 ring-1 ring-white/[0.13] hover:ring-[#E11D48]/55 text-xs font-semibold text-[#F5F5F7] transition-all active:scale-95 cursor-pointer"
+              >
+                <Shuffle className="w-3.5 h-3.5 text-[#FB7185]" />
+                Aleatório
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* Playlist Branching Selector Bar (Completa • 🌿 Ramificações • + Nova Ramificação) */}
+        <div className="rounded-[20px] bg-[#1A1A20]/55 ring-1 ring-white/[0.08] p-3.5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[11px] uppercase tracking-[0.12em] font-semibold text-[#8A8A93] mr-1.5 flex items-center gap-1">
+                <GitBranch className="w-3.5 h-3.5 text-[#E11D48]" />
+                Recorte:
+              </span>
+
+              {/* Completa Pill */}
+              <button
+                type="button"
+                onClick={() => selectBranch(null)}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold transition-all cursor-pointer ${
+                  !activeBranch
+                    ? "bg-[#E11D48] text-white shadow-[0_4px_16px_rgba(225,29,72,0.35)]"
+                    : "bg-white/[0.06] text-[#8A8A93] hover:text-[#F5F5F7] hover:bg-white/[0.1]"
+                }`}
+              >
+                <span>Completa</span>
+                <span
+                  className={`text-[11px] px-1.5 py-0.2 rounded-full ${
+                    !activeBranch ? "bg-black/25 text-white" : "text-[#8A8A93]"
+                  }`}
+                >
+                  {pl.tracks.length}
+                </span>
+              </button>
+
+              {/* Branch Pills */}
+              {branches.map((br) => {
+                const selected = activeBranch?.id === br.id;
+                return (
+                  <button
+                    key={br.id}
+                    type="button"
+                    onClick={() => selectBranch(br.id)}
+                    className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold transition-all cursor-pointer ${
+                      selected
+                        ? "bg-[#E11D48] text-white shadow-[0_4px_16px_rgba(225,29,72,0.35)]"
+                        : "bg-white/[0.06] text-[#F5F5F7]/85 hover:text-white hover:bg-white/[0.1] ring-1 ring-white/[0.08]"
+                    }`}
+                  >
+                    <GitBranch
+                      className={`w-3.5 h-3.5 ${
+                        selected ? "text-white" : "text-[#FB7185]"
+                      }`}
+                    />
+                    <span>{br.name}</span>
+                    <span
+                      className={`text-[11px] px-1.5 rounded-full ${
+                        selected ? "bg-black/25 text-white" : "text-[#8A8A93]"
+                      }`}
+                    >
+                      {br.trackIds.length}
+                    </span>
+                  </button>
+                );
+              })}
+
+              {/* + Nova Ramificação */}
+              <button
+                type="button"
+                onClick={() => {
+                  setBranchCreatorOpen((v) => !v);
+                  setBranchError(null);
+                }}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold transition-all cursor-pointer ${
+                  branchCreatorOpen
+                    ? "bg-white/[0.15] text-white ring-1 ring-white/25"
+                    : "bg-transparent hover:bg-white/[0.07] text-[#FB7185] ring-1 ring-[#E11D48]/35"
+                }`}
+              >
+                <Plus className="w-3.5 h-3.5" />
+                Nova Ramificação
+              </button>
+            </div>
+
+            {/* Active Branch Tools: Edit Mode, Rename, Delete */}
+            {activeBranch && (
+              <div className="flex items-center gap-1.5">
+                {renamingBranch ? (
+                  <form
+                    onSubmit={handleRenameSubmit}
+                    className="flex items-center gap-1.5"
+                  >
+                    <input
+                      type="text"
+                      autoFocus
+                      value={renameValue}
+                      onChange={(e) => setRenameValue(e.target.value)}
+                      className="px-2.5 py-1 rounded-full bg-[#0A0A0C] ring-1 ring-[#E11D48] text-xs text-[#F5F5F7] focus:outline-none w-32"
+                    />
+                    <button
+                      type="submit"
+                      className="px-2.5 py-1 rounded-full bg-[#E11D48] text-[11px] font-semibold text-white cursor-pointer"
+                    >
+                      Salvar
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setRenamingBranch(false)}
+                      className="p-1 text-[#8A8A93] hover:text-white cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </form>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setIsEditingBranch((v) => !v)}
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold transition-all cursor-pointer ${
+                        isEditingBranch
+                          ? "bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-500/40"
+                          : "bg-white/[0.07] hover:bg-white/[0.12] text-[#F5F5F7] ring-1 ring-white/[0.1]"
+                      }`}
+                    >
+                      {isEditingBranch ? (
+                        <>
+                          <Check className="w-3.5 h-3.5" />
+                          Concluir Edição
+                        </>
+                      ) : (
+                        <>
+                          <SlidersHorizontal className="w-3.5 h-3.5 text-[#FB7185]" />
+                          Editar Ramificação
+                        </>
+                      )}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRenameValue(activeBranch.name);
+                        setRenamingBranch(true);
+                      }}
+                      title="Renomear ramificação"
+                      className="p-1.5 rounded-full text-[#8A8A93] hover:text-[#F5F5F7] hover:bg-white/[0.08] transition-colors cursor-pointer"
+                    >
+                      <Pencil className="w-3.5 h-3.5" />
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={handleDeleteActiveBranch}
+                      title="Excluir ramificação (mantém todas as faixas na playlist principal)"
+                      className="p-1.5 rounded-full text-[#8A8A93] hover:text-[#E11D48] hover:bg-white/[0.08] transition-colors cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* 1-Click Smart Overlap Suggestion (e.g. Absorbing "Play" into "Raps") */}
+          {topAutoSuggestion && !branchCreatorOpen && (
+            <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5 rounded-[14px] bg-[#0A0A0C]/70 ring-1 ring-[#E11D48]/30">
+              <div className="flex items-center gap-2.5 text-xs text-[#F5F5F7]/90">
+                <GitMerge className="w-4 h-4 text-[#FB7185] shrink-0" />
+                <span>
+                  A playlist{" "}
+                  <strong className="text-white">
+                    &ldquo;{topAutoSuggestion.playlist.name}&rdquo;
+                  </strong>{" "}
+                  ({topAutoSuggestion.playlist.tracks.length} faixas) compartilha{" "}
+                  {Math.round(topAutoSuggestion.overlapRatio * 100)}% das músicas
+                  com <strong className="text-white">{pl.name}</strong>.
+                </span>
+              </div>
+              <button
+                type="button"
+                disabled={branchBusy}
+                onClick={() =>
+                  handleAbsorb(topAutoSuggestion.playlist.id, true)
+                }
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#E11D48] hover:bg-[#BE123C] disabled:opacity-50 text-[11.5px] font-semibold text-white transition-all cursor-pointer shrink-0"
+              >
+                {branchBusy ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <GitMerge className="w-3.5 h-3.5" />
+                )}
+                Absorver &ldquo;{topAutoSuggestion.playlist.name}&rdquo; como
+                ramificação
+              </button>
+            </div>
+          )}
+
+          {/* Expandable "+ Nova Ramificação" Creator / Playlist Merger */}
+          <AnimatePresence>
+            {branchCreatorOpen && (
+              <motion.div
+                initial={{ opacity: 0, y: -6 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -6 }}
+                className="p-4 rounded-[16px] bg-[#0A0A0C]/85 ring-1 ring-white/[0.1] space-y-3.5"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 p-1 rounded-full bg-white/[0.05] ring-1 ring-white/[0.08]">
+                    <button
+                      type="button"
+                      onClick={() => setBranchCreatorMode("create")}
+                      className={`px-3 py-1 rounded-full text-xs font-semibold transition-colors cursor-pointer ${
+                        branchCreatorMode === "create"
+                          ? "bg-[#E11D48] text-white"
+                          : "text-[#8A8A93] hover:text-white"
+                      }`}
+                    >
+                      Criar filtro interno
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setBranchCreatorMode("absorb")}
+                      className={`px-3 py-1 rounded-full text-xs font-semibold transition-colors cursor-pointer ${
+                        branchCreatorMode === "absorb"
+                          ? "bg-[#E11D48] text-white"
+                          : "text-[#8A8A93] hover:text-white"
+                      }`}
+                    >
+                      Absorver outra playlist
+                    </button>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => setBranchCreatorOpen(false)}
+                    className="p-1 rounded-full text-[#8A8A93] hover:text-white cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                {branchError && (
+                  <p className="text-xs text-[#FB7185] font-medium">
+                    {branchError}
+                  </p>
+                )}
+
+                {branchCreatorMode === "create" ? (
+                  <form
+                    onSubmit={handleCreateBranch}
+                    className="flex flex-col sm:flex-row sm:items-center gap-2.5"
+                  >
+                    <input
+                      type="text"
+                      required
+                      value={newBranchName}
+                      onChange={(e) => setNewBranchName(e.target.value)}
+                      placeholder="Nome da ramificação (ex: Play, Treino, Foco)..."
+                      className="flex-1 px-3.5 py-2 rounded-[12px] bg-[#141418] ring-1 ring-white/[0.12] focus:ring-[#E11D48] text-xs text-[#F5F5F7] focus:outline-none"
+                    />
+                    <select
+                      value={newBranchInitMode}
+                      onChange={(e) =>
+                        setNewBranchInitMode(e.target.value as "all" | "empty")
+                      }
+                      className="px-3 py-2 rounded-[12px] bg-[#141418] ring-1 ring-white/[0.12] text-xs font-medium text-[#F5F5F7] focus:outline-none"
+                    >
+                      <option value="all">
+                        Iniciar com todas as {pl.tracks.length} faixas
+                      </option>
+                      <option value="empty">Iniciar vazia (escolher faixas)</option>
+                    </select>
+                    <button
+                      type="submit"
+                      disabled={branchBusy || !newBranchName.trim()}
+                      className="px-4 py-2 rounded-full bg-[#E11D48] hover:bg-[#BE123C] disabled:opacity-45 text-xs font-semibold text-white inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
+                    >
+                      {branchBusy && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                      Criar e Editar
+                    </button>
+                  </form>
+                ) : (
+                  <div className="space-y-2.5">
+                    <label className="inline-flex items-center gap-2 text-xs text-[#8A8A93] cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={removeAbsorbedSource}
+                        onChange={(e) =>
+                          setRemoveAbsorbedSource(e.target.checked)
+                        }
+                        className="accent-[#E11D48] rounded"
+                      />
+                      <span>
+                        Unificar na biblioteca (remover a playlist original da
+                        barra lateral após absorver)
+                      </span>
+                    </label>
+
+                    {absorbCandidates.length === 0 ? (
+                      <p className="text-xs text-[#8A8A93] py-1">
+                        Nenhuma outra playlist disponível para absorver.
+                      </p>
+                    ) : (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        {absorbCandidates.map((cand) => (
+                          <div
+                            key={cand.playlist.id}
+                            className="flex items-center justify-between gap-2.5 p-2.5 rounded-[12px] bg-[#141418] ring-1 ring-white/[0.08]"
+                          >
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <img
+                                src={
+                                  cand.playlist.coverUrl ||
+                                  "/assets/logos/app-icon.jpg"
+                                }
+                                alt={cand.playlist.name}
+                                className="w-9 h-9 rounded-[8px] object-cover shrink-0"
+                              />
+                              <div className="min-w-0">
+                                <p className="text-xs font-bold text-[#F5F5F7] truncate">
+                                  {cand.playlist.name}
+                                </p>
+                                <p className="text-[11px] text-[#8A8A93] truncate">
+                                  {cand.playlist.tracks.length} faixas •{" "}
+                                  {cand.sharedCount} já em {pl.name}
+                                </p>
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              disabled={branchBusy}
+                              onClick={() =>
+                                handleAbsorb(
+                                  cand.playlist.id,
+                                  removeAbsorbedSource
+                                )
+                              }
+                              className="px-3 py-1.5 rounded-full bg-[#E11D48] hover:bg-[#BE123C] disabled:opacity-45 text-[11px] font-semibold text-white cursor-pointer shrink-0"
+                            >
+                              Absorver
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </motion.div>
+            )}
+          </AnimatePresence>
+
+          {/* Branch Edit Mode Toolbar */}
+          {activeBranch && isEditingBranch && (
+            <div className="flex flex-wrap items-center justify-between gap-2.5 pt-2 border-t border-white/[0.07]">
+              <div className="flex items-center gap-2 flex-1 min-w-[200px]">
+                <Search className="w-3.5 h-3.5 text-[#8A8A93] shrink-0" />
+                <input
+                  type="text"
+                  value={branchEditFilter}
+                  onChange={(e) => setBranchEditFilter(e.target.value)}
+                  placeholder={`Filtrar faixas de ${pl.name} para marcar/desmarcar...`}
+                  className="w-full bg-transparent text-xs text-[#F5F5F7] placeholder:text-[#8A8A93] focus:outline-none"
+                />
+              </div>
+
+              <div className="flex items-center gap-2 text-[11.5px]">
+                <span className="text-[#8A8A93] font-medium">
+                  {activeBranch.trackIds.length}/{pl.tracks.length} selecionadas
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateBranch(pl.id, activeBranch.id, {
+                      trackIds: pl.tracks.map((t) => t.id),
+                    })
+                  }
+                  className="px-2.5 py-1 rounded-full bg-white/[0.07] hover:bg-white/[0.13] text-[#F5F5F7] font-semibold cursor-pointer"
+                >
+                  Marcar todas
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateBranch(pl.id, activeBranch.id, { trackIds: [] })
+                  }
+                  className="px-2.5 py-1 rounded-full bg-white/[0.07] hover:bg-white/[0.13] text-[#8A8A93] hover:text-white font-semibold cursor-pointer"
+                >
+                  Desmarcar todas
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Track List (Branch Edit Mode vs Filtered Playback Mode) */}
+        {activeBranch && isEditingBranch ? (
+          <div className="divide-y divide-white/[0.04]">
+            {editRows.map((t, i) => {
+              const included = activeBranchSet.has(t.id);
+              return renderTrackRow(t, pl.tracks, i, activeSourceName, {
+                playlistId: pl.id,
+                branchId: activeBranch.id,
+                branchEdit: {
+                  included,
+                  onToggle: () =>
+                    updateBranch(pl.id, activeBranch.id, {
+                      toggleTrackId: t.id,
+                      included: !included,
+                    }),
+                },
+              });
+            })}
+          </div>
+        ) : visibleTracks.length === 0 ? (
+          <div className="p-8 rounded-[20px] bg-white/[0.03] ring-1 ring-white/[0.07] text-center space-y-3">
+            <p className="text-sm font-semibold text-[#F5F5F7]">
+              {activeBranch
+                ? `Nenhuma faixa marcada na ramificação "${activeBranch.name}".`
+                : "Esta playlist ainda não possui faixas."}
+            </p>
+            {activeBranch && (
+              <button
+                type="button"
+                onClick={() => setIsEditingBranch(true)}
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-[#E11D48] text-xs font-semibold text-white cursor-pointer"
+              >
+                <SlidersHorizontal className="w-3.5 h-3.5" />
+                Escolher faixas para &ldquo;{activeBranch.name}&rdquo;
+              </button>
+            )}
+          </div>
+        ) : (
+          <div className="divide-y divide-white/[0.04]">
+            {visibleTracks.map((t, i) =>
+              renderTrackRow(t, visibleTracks, i, activeSourceName, {
+                playlistId: pl.id,
+                branchId: activeBranch?.id,
+              })
+            )}
+          </div>
+        )}
+      </div>
     );
   };
 
@@ -340,7 +1071,9 @@ export function MainWorkspace({
               {searching ? (
                 <div className="flex items-center gap-2.5 text-[#8A8A93] py-10">
                   <Loader2 className="w-5 h-5 animate-spin text-[#E11D48]" />
-                  <span className="text-sm">Sincronizando faixas, videoclipes e capas 1:1...</span>
+                  <span className="text-sm">
+                    Sincronizando faixas, videoclipes e capas 1:1...
+                  </span>
                 </div>
               ) : searchResults.length === 0 ? (
                 <p className="text-sm text-[#8A8A93]">
@@ -348,7 +1081,9 @@ export function MainWorkspace({
                 </p>
               ) : (
                 <div className="divide-y divide-white/[0.04]">
-                  {searchResults.map((t, i) => renderTrackRow(t, searchResults, i, "Busca"))}
+                  {searchResults.map((t, i) =>
+                    renderTrackRow(t, searchResults, i, "Busca")
+                  )}
                 </div>
               )}
             </div>
@@ -367,71 +1102,69 @@ export function MainWorkspace({
                   Músicas Curtidas
                 </h1>
                 <p className="text-sm text-[#8A8A93] mt-1.5">
-                  {tracks.filter((t) => t.isLiked).length} faixas com letra e videoclipe integrados
+                  {likedTracks.length} faixas com letra e videoclipe integrados
                 </p>
+
+                {likedTracks.length > 0 && (
+                  <div className="mt-4 flex flex-wrap items-center gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        playListSequential(likedTracks, "Músicas Curtidas")
+                      }
+                      className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-[#E11D48] hover:bg-[#BE123C] text-xs font-semibold text-white shadow-[0_8px_24px_rgba(225,29,72,0.35)] transition-all active:scale-95 cursor-pointer"
+                    >
+                      <Play className="w-3.5 h-3.5 fill-current" />
+                      Reproduzir ({likedTracks.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        playListShuffled(likedTracks, "Músicas Curtidas")
+                      }
+                      className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-white/[0.08] hover:bg-white/[0.14] ring-1 ring-white/[0.13] hover:ring-[#E11D48]/55 text-xs font-semibold text-[#F5F5F7] transition-all active:scale-95 cursor-pointer"
+                    >
+                      <Shuffle className="w-3.5 h-3.5 text-[#FB7185]" />
+                      Aleatório
+                    </button>
+                  </div>
+                )}
               </div>
             </div>
             <div className="divide-y divide-white/[0.04]">
-              {tracks
-                .filter((t) => t.isLiked)
-                .map((t, i, arr) => renderTrackRow(t, arr, i, "Músicas Curtidas"))}
+              {likedTracks.map((t, i) =>
+                renderTrackRow(t, likedTracks, i, "Músicas Curtidas")
+              )}
             </div>
           </div>
         ) : activeView.type === "playlist" ? (
           (() => {
             const pl = playlists.find((p) => p.id === activeView.id);
-            if (!pl) return <p className="text-[#8A8A93]">Playlist não encontrada.</p>;
-            return (
-              <div className="space-y-8">
-                <div className="flex flex-col sm:flex-row sm:items-end gap-6 p-7 rounded-[24px] bg-gradient-to-br from-[#E11D48]/18 via-[#1A1A20]/80 to-[#0A0A0C]/80 ring-1 ring-white/[0.09]">
-                  <TiltCover
-                    src={pl.coverUrl || "/assets/logos/app-icon.jpg"}
-                    alt={pl.name}
-                    className="w-36 h-36 sm:w-40 sm:h-40 rounded-[18px] shrink-0"
-                  />
-                  <div className="min-w-0">
-                    <p className="text-[11px] uppercase tracking-[0.14em] font-semibold text-[#8A8A93]">
-                      Playlist Editorial
-                    </p>
-                    <h1 className="text-3xl sm:text-4xl font-bold tracking-[-0.03em] text-[#F5F5F7] mt-1">
-                      {pl.name}
-                    </h1>
-                    {pl.description && (
-                      <p className="text-sm text-[#8A8A93] mt-1.5 max-w-xl">{pl.description}</p>
-                    )}
-                    {pl.tracks[0] && (
-                      <button
-                        onClick={() => playTrack(pl.tracks[0], pl.tracks, false, pl.name)}
-                        className="mt-4 inline-flex items-center gap-2 px-5 py-2 rounded-full bg-[#E11D48] hover:bg-[#BE123C] text-xs font-semibold text-white shadow-[0_8px_24px_rgba(225,29,72,0.35)] transition-all cursor-pointer"
-                      >
-                        <Play className="w-3.5 h-3.5 fill-current" />
-                        Reproduzir ({pl.tracks.length} faixas)
-                      </button>
-                    )}
-                  </div>
-                </div>
-                <div className="divide-y divide-white/[0.04]">
-                  {pl.tracks.map((t, i) => renderTrackRow(t, pl.tracks, i, pl.name))}
-                </div>
-              </div>
-            );
+            if (!pl)
+              return <p className="text-[#8A8A93]">Playlist não encontrada.</p>;
+            return renderPlaylistView(pl);
           })()
         ) : (
           /* EDITORIAL HOME VIEW */
           <div className="space-y-11 pb-6">
-            {/* Interactive WebGL Crimson Waves + Content-Driven Spotlight Stage */}
             <motion.section
               initial={{ opacity: 0, y: 12 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
+              onContextMenu={(e) => {
+                if (spotlightTrack) {
+                  openTrackContextMenu(e, spotlightTrack, {
+                    list: tracks,
+                    sourceName: "Catálogo",
+                  });
+                }
+              }}
               className="relative rounded-[26px] overflow-hidden ring-1 ring-white/[0.09] shadow-[0_24px_70px_rgba(0,0,0,0.65)] min-h-[260px]"
             >
-              {/* Live WebGL Crimson Wave Shader (hover locally blurs & accelerates waves around cursor) */}
               <div className="absolute inset-0">
                 <InteractiveWaveCanvas />
               </div>
 
-              {/* Editorial Spotlight Foreground */}
               <div className="relative z-10 p-6 sm:p-8 lg:p-9 flex flex-col sm:flex-row items-start sm:items-center gap-7">
                 {spotlightTrack && (
                   <TiltCover
@@ -453,7 +1186,9 @@ export function MainWorkspace({
                   </div>
 
                   <h1 className="text-2xl sm:text-3xl lg:text-[34px] font-bold tracking-[-0.03em] text-[#F5F5F7] leading-[1.12] max-w-2xl">
-                    {spotlightTrack ? spotlightTrack.title : "Seu som em sincronia perfeita."}
+                    {spotlightTrack
+                      ? spotlightTrack.title
+                      : "Seu som em sincronia perfeita."}
                   </h1>
 
                   <p className="text-[15px] font-medium text-[#F5F5F7]/70">
@@ -494,7 +1229,9 @@ export function MainWorkspace({
                       </button>
 
                       <button
-                        onClick={() => openTrackInMode(spotlightTrack, tracks, "video")}
+                        onClick={() =>
+                          openTrackInMode(spotlightTrack, tracks, "video")
+                        }
                         className="inline-flex items-center gap-2 px-4 py-2.5 rounded-full bg-white/[0.08] hover:bg-white/[0.14] backdrop-blur-xl ring-1 ring-white/[0.12] text-[13px] font-semibold text-[#F5F5F7] transition-all cursor-pointer"
                       >
                         <PlaySquare className="w-4 h-4 text-[#FB7185]" />
@@ -502,7 +1239,9 @@ export function MainWorkspace({
                       </button>
 
                       <button
-                        onClick={() => openTrackInMode(spotlightTrack, tracks, "lyrics")}
+                        onClick={() =>
+                          openTrackInMode(spotlightTrack, tracks, "lyrics")
+                        }
                         className="inline-flex items-center gap-2 px-4 py-2.5 rounded-full bg-white/[0.08] hover:bg-white/[0.14] backdrop-blur-xl ring-1 ring-white/[0.12] text-[13px] font-semibold text-[#F5F5F7] transition-all cursor-pointer"
                       >
                         <Mic2 className="w-4 h-4 text-[#FB7185]" />
@@ -534,6 +1273,12 @@ export function MainWorkspace({
                     <div
                       key={t.id}
                       onClick={() => playTrack(t, tracks)}
+                      onContextMenu={(e) =>
+                        openTrackContextMenu(e, t, {
+                          list: tracks,
+                          sourceName: "Catálogo",
+                        })
+                      }
                       className="group cursor-pointer space-y-2.5"
                     >
                       <TiltCover
@@ -558,7 +1303,9 @@ export function MainWorkspace({
                         >
                           {t.title}
                         </p>
-                        <p className="text-[12px] text-[#8A8A93] truncate mt-0.5">{t.artist}</p>
+                        <p className="text-[12px] text-[#8A8A93] truncate mt-0.5">
+                          {t.artist}
+                        </p>
                       </div>
                     </div>
                   );
