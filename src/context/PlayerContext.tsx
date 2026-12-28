@@ -10,6 +10,7 @@ import React, {
   useState,
 } from "react";
 import type {
+  ConnectDeviceInfo,
   LivePeerDevice,
   LyricsData,
   PlaylistItem,
@@ -228,7 +229,15 @@ interface PlayerContextValue {
   liveStatus: "connecting" | "connected" | "offline";
   connectedPeers: LivePeerDevice[];
   activeDeviceName: string | null;
+  localDeviceId: string;
   localDeviceName: string;
+  localPlatform: "desktop" | "mobile" | "web";
+  audioOutputDeviceId: string | null;
+  audioOutputDeviceName: string | null;
+  audioOutputPlatform: "desktop" | "mobile" | "web" | null;
+  isRemoteControlling: boolean;
+  availableDevices: ConnectDeviceInfo[];
+  transferPlaybackToDevice: (targetDeviceId: string) => void;
   ytHostRef: React.RefObject<HTMLDivElement | null>;
 }
 
@@ -262,7 +271,14 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   );
   const [connectedPeers, setConnectedPeers] = useState<LivePeerDevice[]>([]);
   const [activeDeviceName, setActiveDeviceName] = useState<string | null>(null);
+  const [localDeviceId, setLocalDeviceId] = useState<string>("");
   const [localDeviceName, setLocalDeviceName] = useState<string>("Soundtrack");
+  const [localPlatform, setLocalPlatform] = useState<"desktop" | "mobile" | "web">("web");
+  const [audioOutputDeviceId, setAudioOutputDeviceId] = useState<string | null>(null);
+  const [audioOutputDeviceName, setAudioOutputDeviceName] = useState<string | null>(null);
+  const [audioOutputPlatform, setAudioOutputPlatform] = useState<
+    "desktop" | "mobile" | "web" | null
+  >(null);
 
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const sourceListRef = useRef<TrackItem[]>([]);
@@ -270,6 +286,12 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const syncSeqRef = useRef<number>(1);
   const suppressBroadcastUntilRef = useRef<number>(0);
   const activeLeaderIdRef = useRef<string | null>(null);
+  const audioOutputDeviceIdRef = useRef<string | null>(null);
+  audioOutputDeviceIdRef.current = audioOutputDeviceId;
+  const audioOutputDeviceNameRef = useRef<string | null>(null);
+  audioOutputDeviceNameRef.current = audioOutputDeviceName;
+  const audioOutputPlatformRef = useRef<"desktop" | "mobile" | "web" | null>(null);
+  audioOutputPlatformRef.current = audioOutputPlatform;
   const connectedPeersRef = useRef<LivePeerDevice[]>([]);
   connectedPeersRef.current = connectedPeers;
   const lastRemoteSeqByDeviceRef = useRef<Map<string, number>>(new Map());
@@ -277,6 +299,50 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const hydratedFromCloudRef = useRef<boolean>(false);
   const historyRef = useRef<TrackItem[]>([]);
   historyRef.current = history;
+
+  // Smooth fade-out on pause (0.4s) & micro fade-in on resume (0.18s)
+  const volumeFadeRafRef = useRef<number | null>(null);
+  const isFadingOutRef = useRef<boolean>(false);
+
+  const isRemoteControlling = useMemo(() => {
+    if (!audioOutputDeviceId || !localDeviceId) return false;
+    if (audioOutputDeviceId === localDeviceId) return false;
+    return connectedPeers.some((p) => p.deviceId === audioOutputDeviceId);
+  }, [audioOutputDeviceId, localDeviceId, connectedPeers]);
+
+  const isRemoteControllingRef = useRef<boolean>(false);
+  isRemoteControllingRef.current = isRemoteControlling;
+
+  const availableDevices = useMemo<ConnectDeviceInfo[]>(() => {
+    const selfId = localDeviceId || "local";
+    const selfActive = !isRemoteControlling;
+    const list: ConnectDeviceInfo[] = [
+      {
+        deviceId: selfId,
+        deviceName: localDeviceName,
+        platform: localPlatform,
+        isSelf: true,
+        isActiveAudio: selfActive,
+      },
+    ];
+    for (const peer of connectedPeers) {
+      list.push({
+        deviceId: peer.deviceId,
+        deviceName: peer.deviceName,
+        platform: peer.platform,
+        isSelf: false,
+        isActiveAudio: !selfActive && audioOutputDeviceId === peer.deviceId,
+      });
+    }
+    return list;
+  }, [
+    localDeviceId,
+    localDeviceName,
+    localPlatform,
+    connectedPeers,
+    isRemoteControlling,
+    audioOutputDeviceId,
+  ]);
 
   const showToast = useCallback((msg: string) => {
     setToastMessage(msg);
@@ -448,12 +514,130 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     savePlaybackSnapshot,
   ]);
 
+  const cancelVolumeFade = useCallback(() => {
+    if (volumeFadeRafRef.current !== null) {
+      cancelAnimationFrame(volumeFadeRafRef.current);
+      volumeFadeRafRef.current = null;
+    }
+    if (isFadingOutRef.current) {
+      isFadingOutRef.current = false;
+      try {
+        if (playerRef.current && playerReadyRef.current) {
+          playerRef.current.setVolume(isMutedRef.current ? 0 : volumeRef.current);
+        }
+      } catch {
+        // ignore
+      }
+    }
+  }, []);
+
+  const fadeOutAndPause = useCallback(
+    (onComplete?: () => void) => {
+      cancelVolumeFade();
+      const player = playerRef.current;
+      const ready = playerReadyRef.current;
+      const startVol = isMutedRef.current ? 0 : volumeRef.current;
+
+      if (!player || !ready || startVol <= 0) {
+        try {
+          player?.pauseVideo();
+        } catch {
+          // ignore
+        }
+        onComplete?.();
+        return;
+      }
+
+      const DURATION_MS = 400;
+      const startTime = performance.now();
+      isFadingOutRef.current = true;
+
+      const step = (now: number) => {
+        if (!isFadingOutRef.current) return;
+        const elapsed = now - startTime;
+        const progress = Math.min(1, elapsed / DURATION_MS);
+        // Smooth ease-out curve for natural audio fade
+        const eased = Math.pow(1 - progress, 1.45);
+        const nextVol = Math.max(0, Math.round(startVol * eased));
+        try {
+          player.setVolume(nextVol);
+        } catch {
+          // ignore
+        }
+
+        if (progress < 1) {
+          volumeFadeRafRef.current = requestAnimationFrame(step);
+        } else {
+          volumeFadeRafRef.current = null;
+          isFadingOutRef.current = false;
+          try {
+            player.pauseVideo();
+            // Restore configured volume right after pausing so future plays are never silent
+            player.setVolume(volumeRef.current);
+          } catch {
+            // ignore
+          }
+          onComplete?.();
+        }
+      };
+
+      volumeFadeRafRef.current = requestAnimationFrame(step);
+    },
+    [cancelVolumeFade]
+  );
+
+  const fadeInOnResume = useCallback(() => {
+    cancelVolumeFade();
+    const player = playerRef.current;
+    const ready = playerReadyRef.current;
+    const targetVol = isMutedRef.current ? 0 : volumeRef.current;
+    if (!player || !ready || targetVol <= 0) return;
+
+    const DURATION_MS = 180;
+    const startVol = Math.min(targetVol, Math.max(6, Math.round(targetVol * 0.15)));
+    const startTime = performance.now();
+    try {
+      player.setVolume(startVol);
+    } catch {
+      return;
+    }
+
+    const step = (now: number) => {
+      if (isFadingOutRef.current) return;
+      const progress = Math.min(1, (now - startTime) / DURATION_MS);
+      const nextVol = Math.round(startVol + (targetVol - startVol) * progress);
+      try {
+        player.setVolume(nextVol);
+      } catch {
+        // ignore
+      }
+      if (progress < 1) {
+        volumeFadeRafRef.current = requestAnimationFrame(step);
+      } else {
+        volumeFadeRafRef.current = null;
+      }
+    };
+
+    volumeFadeRafRef.current = requestAnimationFrame(step);
+  }, [cancelVolumeFade]);
+
+  useEffect(() => {
+    return () => {
+      if (volumeFadeRafRef.current !== null) {
+        cancelAnimationFrame(volumeFadeRafRef.current);
+      }
+    };
+  }, []);
+
   const flushPlayEvent = useCallback(async (trackId: string | null, completed = false) => {
     const sec = Math.floor(listenedAccRef.current);
     listenedAccRef.current = 0;
     if (!trackId || sec < 3) return;
 
-    // Avoid double-counting listening stats when two connected devices mirror the same session
+    // Avoid double-counting listening stats when acting as remote control
+    if (isRemoteControllingRef.current) {
+      return;
+    }
     const localId = getLocalDeviceIdentity().deviceId;
     if (
       connectedPeersRef.current.length > 0 &&
@@ -494,6 +678,9 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         durationSec: number;
         shuffle: boolean;
         repeat: "off" | "all" | "one";
+        audioOutputDeviceId: string | null;
+        audioOutputDeviceName: string | null;
+        audioOutputPlatform: "desktop" | "mobile" | "web" | null;
         seq: number;
       }>,
       immediate = false
@@ -504,6 +691,19 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           ? overrides.currentTrack
           : currentTrackRef.current;
       if (!track) return;
+
+      const resolvedOutputId =
+        overrides?.audioOutputDeviceId !== undefined
+          ? overrides.audioOutputDeviceId
+          : audioOutputDeviceIdRef.current ?? identity.deviceId;
+      const resolvedOutputName =
+        overrides?.audioOutputDeviceName !== undefined
+          ? overrides.audioOutputDeviceName
+          : audioOutputDeviceNameRef.current ?? identity.deviceName;
+      const resolvedOutputPlatform =
+        overrides?.audioOutputPlatform !== undefined
+          ? overrides.audioOutputPlatform
+          : audioOutputPlatformRef.current ?? identity.platform;
 
       const body = {
         currentTrack: track,
@@ -525,9 +725,9 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         shuffle:
           overrides?.shuffle !== undefined ? overrides.shuffle : shuffleRef.current,
         repeat: overrides?.repeat ?? repeatRef.current,
-        deviceId: identity.deviceId,
-        deviceName: identity.deviceName,
-        platform: identity.platform,
+        deviceId: resolvedOutputId ?? identity.deviceId,
+        deviceName: resolvedOutputName ?? identity.deviceName,
+        platform: resolvedOutputPlatform ?? identity.platform,
         seq: overrides?.seq ?? syncSeqRef.current,
       };
 
@@ -567,10 +767,19 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         durationSec: number;
         shuffle: boolean;
         repeat: "off" | "all" | "one";
+        volume: number;
+        isMuted: boolean;
+        audioOutputDeviceId: string | null;
+        audioOutputDeviceName: string | null;
+        audioOutputPlatform: "desktop" | "mobile" | "web" | null;
       }>,
       persistToCloud = true
     ) => {
-      if (Date.now() < suppressBroadcastUntilRef.current && reason !== "peer_welcome") {
+      if (
+        Date.now() < suppressBroadcastUntilRef.current &&
+        reason !== "peer_welcome" &&
+        reason !== "device_transfer"
+      ) {
         return;
       }
       const track =
@@ -580,9 +789,22 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       if (!track) return;
 
       const identity = getLocalDeviceIdentity();
+      const resolvedOutputId =
+        overrides?.audioOutputDeviceId !== undefined
+          ? overrides.audioOutputDeviceId
+          : audioOutputDeviceIdRef.current ?? identity.deviceId;
+      const resolvedOutputName =
+        overrides?.audioOutputDeviceName !== undefined
+          ? overrides.audioOutputDeviceName
+          : audioOutputDeviceNameRef.current ?? identity.deviceName;
+      const resolvedOutputPlatform =
+        overrides?.audioOutputPlatform !== undefined
+          ? overrides.audioOutputPlatform
+          : audioOutputPlatformRef.current ?? identity.platform;
+
       if (reason !== "heartbeat" && reason !== "peer_welcome") {
-        activeLeaderIdRef.current = identity.deviceId;
-        setActiveDeviceName(identity.deviceName);
+        activeLeaderIdRef.current = resolvedOutputId ?? identity.deviceId;
+        setActiveDeviceName(resolvedOutputName ?? identity.deviceName);
       }
 
       const seq = ++syncSeqRef.current;
@@ -590,6 +812,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         reason === "track_change" ||
         reason === "queue_change" ||
         reason === "settings_change" ||
+        reason === "device_transfer" ||
         reason === "peer_welcome";
 
       const resolvedPlaying =
@@ -597,6 +820,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       const resolvedPosition =
         overrides?.positionSec !== undefined
           ? overrides.positionSec
+          : isRemoteControllingRef.current
+          ? currentTimeRef.current
           : playerRef.current?.getCurrentTime?.() ?? currentTimeRef.current;
       const resolvedDuration =
         overrides?.durationSec !== undefined
@@ -608,10 +833,17 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       const resolvedShuffle =
         overrides?.shuffle !== undefined ? overrides.shuffle : shuffleRef.current;
       const resolvedRepeat = overrides?.repeat ?? repeatRef.current;
+      const resolvedVolume =
+        overrides?.volume !== undefined ? overrides.volume : volumeRef.current;
+      const resolvedMuted =
+        overrides?.isMuted !== undefined ? overrides.isMuted : isMutedRef.current;
 
       liveHandleRef.current?.broadcastPlayback({
         reason,
         seq,
+        audioOutputDeviceId: resolvedOutputId,
+        audioOutputDeviceName: resolvedOutputName,
+        audioOutputPlatform: resolvedOutputPlatform,
         currentTrack: track,
         ...(includeFullQueue
           ? {
@@ -625,6 +857,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         durationSec: resolvedDuration,
         shuffle: resolvedShuffle,
         repeat: resolvedRepeat,
+        volume: resolvedVolume,
+        isMuted: resolvedMuted,
       });
 
       if (persistToCloud) {
@@ -639,9 +873,15 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
             durationSec: resolvedDuration,
             shuffle: resolvedShuffle,
             repeat: resolvedRepeat,
+            audioOutputDeviceId: resolvedOutputId,
+            audioOutputDeviceName: resolvedOutputName,
+            audioOutputPlatform: resolvedOutputPlatform,
             seq,
           },
-          reason === "track_change" || reason === "play_pause" || reason === "seek"
+          reason === "track_change" ||
+            reason === "play_pause" ||
+            reason === "seek" ||
+            reason === "device_transfer"
         );
       }
     },
@@ -651,7 +891,13 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   // Bootstrap initial catalog + hydrate cloud PlaybackSession for cross-device continuity
   useEffect(() => {
     let active = true;
-    setLocalDeviceName(getLocalDeviceIdentity().deviceName);
+    const identity = getLocalDeviceIdentity();
+    setLocalDeviceId(identity.deviceId);
+    setLocalDeviceName(identity.deviceName);
+    setLocalPlatform(identity.platform);
+    setAudioOutputDeviceId((prev) => prev ?? identity.deviceId);
+    setAudioOutputDeviceName((prev) => prev ?? identity.deviceName);
+    setAudioOutputPlatform((prev) => prev ?? identity.platform);
 
     Promise.all([
       fetch("/api/bootstrap").then((r) => r.json()),
@@ -696,6 +942,25 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
             setActiveDeviceName(cloudSession.activeDeviceName);
           }
 
+          // If another online peer currently owns audio output, stay in remote mode without local autoplay
+          const peerOwnsCloudSession =
+            Boolean(cloudSession.activeDeviceId) &&
+            cloudSession.activeDeviceId !== identity.deviceId &&
+            connectedPeersRef.current.some(
+              (p) => p.deviceId === cloudSession.activeDeviceId
+            );
+
+          if (peerOwnsCloudSession) {
+            const ownerPeer = connectedPeersRef.current.find(
+              (p) => p.deviceId === cloudSession.activeDeviceId
+            );
+            setAudioOutputDeviceId(cloudSession.activeDeviceId);
+            setAudioOutputDeviceName(
+              ownerPeer?.deviceName || cloudSession.activeDeviceName || "Dispositivo"
+            );
+            setAudioOutputPlatform(ownerPeer?.platform || "web");
+          }
+
           const cloudPos = Math.max(0, Number(cloudSession.positionSec) || 0);
           setCurrentTime(cloudPos);
           resumeSeekSecRef.current = cloudPos;
@@ -721,12 +986,28 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           }
 
           // Auto-play immediately if the cloud session is actively playing (updated within 3 minutes)
+          // AND no other online peer is currently outputting audio
           const recentlyActive =
             Boolean(cloudSession.isPlaying) &&
             typeof cloudSession.updatedAtMs === "number" &&
             (cloudData.serverNowMs || Date.now()) - cloudSession.updatedAtMs < 180_000;
 
-          if (playerRef.current && playerReadyRef.current) {
+          if (peerOwnsCloudSession) {
+            setIsPlaying(recentlyActive);
+            if (playerRef.current && playerReadyRef.current) {
+              loadedVideoIdRef.current = freshTrack.youtubeId;
+              playerRef.current.cueVideoById({
+                videoId: freshTrack.youtubeId,
+                startSeconds: Math.floor(cloudPos),
+              });
+            } else {
+              pendingActionRef.current = {
+                videoId: freshTrack.youtubeId,
+                autoplay: false,
+                startSeconds: Math.floor(cloudPos),
+              };
+            }
+          } else if (playerRef.current && playerReadyRef.current) {
             loadedVideoIdRef.current = freshTrack.youtubeId;
             if (recentlyActive) {
               playerRef.current.loadVideoById({
@@ -906,7 +1187,20 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
             if (disposed) return;
             const YTState = window.YT?.PlayerState;
             if (!YTState) return;
+            // If acting as remote control for another device, never let local YouTube iframe play audio
+            if (isRemoteControllingRef.current) {
+              if (e.data === YTState.PLAYING) {
+                try {
+                  e.target.pauseVideo();
+                } catch {
+                  // ignore
+                }
+              }
+              return;
+            }
             if (e.data === YTState.PLAYING) {
+              // Ignore PLAYING events fired while smoothly fading out to pause
+              if (isFadingOutRef.current) return;
               setIsPlaying(true);
               setIsBuffering(false);
               const d = e.target.getDuration?.() ?? 0;
@@ -926,7 +1220,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
                 }
               }
             } else if (e.data === YTState.BUFFERING) {
-              setIsBuffering(true);
+              if (!isFadingOutRef.current) setIsBuffering(true);
             } else if (e.data === YTState.PAUSED) {
               setIsPlaying(false);
               setIsBuffering(false);
@@ -977,10 +1271,21 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     };
   }, [savePlaybackSnapshot]);
 
-  // Poll playback time at 100ms while playing
+  // Poll playback time at 100ms while playing (or advance virtual clock in Remote Control mode)
   useEffect(() => {
     const interval = setInterval(
       () => {
+        if (isRemoteControllingRef.current) {
+          if (isPlaying) {
+            setCurrentTime((prev) => {
+              const maxDur = durationRef.current || 0;
+              const next = prev + 0.1;
+              return maxDur > 0 ? Math.min(maxDur, next) : next;
+            });
+          }
+          return;
+        }
+
         if (!playerRef.current || !playerReadyRef.current) return;
         try {
           const t = playerRef.current.getCurrentTime?.() ?? 0;
@@ -1032,25 +1337,54 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     };
   }, [currentTrack?.id]);
 
-  const loadAndPlayVideo = useCallback((youtubeId: string, startSeconds = 0) => {
-    if (!isValidYouTubeId(youtubeId)) return;
-    setIsBuffering(true);
-    if (playerRef.current && playerReadyRef.current) {
-      try {
-        loadedVideoIdRef.current = youtubeId;
-        if (startSeconds > 0) {
-          playerRef.current.loadVideoById({ videoId: youtubeId, startSeconds });
-        } else {
-          playerRef.current.loadVideoById(youtubeId);
-        }
-        playerRef.current.playVideo();
-      } catch {
+  const loadAndPlayVideo = useCallback(
+    (youtubeId: string, startSeconds = 0) => {
+      if (!isValidYouTubeId(youtubeId)) return;
+      cancelVolumeFade();
+      // In Remote Control mode, never start local YouTube audio — just cue silently and mirror UI state
+      if (isRemoteControllingRef.current) {
+        setIsPlaying(true);
         setIsBuffering(false);
+        if (playerRef.current && playerReadyRef.current) {
+          try {
+            loadedVideoIdRef.current = youtubeId;
+            playerRef.current.cueVideoById({
+              videoId: youtubeId,
+              startSeconds: Math.floor(startSeconds),
+            });
+          } catch {
+            // ignore
+          }
+        } else {
+          pendingActionRef.current = {
+            videoId: youtubeId,
+            autoplay: false,
+            startSeconds: Math.floor(startSeconds),
+          };
+        }
+        return;
       }
-    } else {
-      pendingActionRef.current = { videoId: youtubeId, autoplay: true, startSeconds };
-    }
-  }, []);
+
+      setIsBuffering(true);
+      if (playerRef.current && playerReadyRef.current) {
+        try {
+          playerRef.current.setVolume(isMutedRef.current ? 0 : volumeRef.current);
+          loadedVideoIdRef.current = youtubeId;
+          if (startSeconds > 0) {
+            playerRef.current.loadVideoById({ videoId: youtubeId, startSeconds });
+          } else {
+            playerRef.current.loadVideoById(youtubeId);
+          }
+          playerRef.current.playVideo();
+        } catch {
+          setIsBuffering(false);
+        }
+      } else {
+        pendingActionRef.current = { videoId: youtubeId, autoplay: true, startSeconds };
+      }
+    },
+    [cancelVolumeFade]
+  );
 
   const startTrackAndQueue = useCallback(
     (
@@ -1258,6 +1592,18 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
     const resumeAt = Math.floor(resumeSeekSecRef.current || currentTimeRef.current || 0);
 
+    // Remote Control mode: toggle playback on the active audio device without touching local audio
+    if (isRemoteControllingRef.current) {
+      const nextPlaying = !isPlaying;
+      setIsPlaying(nextPlaying);
+      setIsBuffering(false);
+      emitLiveSync("play_pause", {
+        isPlaying: nextPlaying,
+        positionSec: currentTimeRef.current,
+      });
+      return;
+    }
+
     if (!playerRef.current || !playerReadyRef.current) {
       pendingActionRef.current = {
         videoId: currentTrack.youtubeId,
@@ -1277,23 +1623,21 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
     if (isPlaying) {
       const pausedAt = playerRef.current.getCurrentTime?.() ?? currentTimeRef.current;
-      try {
-        playerRef.current.pauseVideo();
-      } catch {
-        // ignore
-      }
       setIsPlaying(false);
       setIsBuffering(false);
       savePlaybackSnapshot();
       flushPlayEvent(currentTrack.id, false);
       emitLiveSync("play_pause", { isPlaying: false, positionSec: pausedAt });
+      fadeOutAndPause();
     } else {
+      cancelVolumeFade();
       try {
         setIsBuffering(true);
         if (resumeSeekSecRef.current > 0) {
           playerRef.current.seekTo(resumeAt, true);
         }
         playerRef.current.playVideo();
+        fadeInOnResume();
       } catch {
         loadAndPlayVideo(currentTrack.youtubeId, resumeAt);
       }
@@ -1309,6 +1653,9 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     loadAndPlayVideo,
     savePlaybackSnapshot,
     emitLiveSync,
+    fadeOutAndPause,
+    fadeInOnResume,
+    cancelVolumeFade,
   ]);
 
   const nextTrack = useCallback(() => {
@@ -1317,8 +1664,11 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     resumeSeekSecRef.current = 0;
 
     if (repeat === "one") {
-      playerRef.current?.seekTo(0, true);
-      playerRef.current?.playVideo();
+      setCurrentTime(0);
+      if (!isRemoteControllingRef.current) {
+        playerRef.current?.seekTo(0, true);
+        playerRef.current?.playVideo();
+      }
       emitLiveSync("seek", { positionSec: 0, isPlaying: true });
       return;
     }
@@ -1398,7 +1748,9 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const prevTrack = useCallback(() => {
     resumeSeekSecRef.current = 0;
     if (currentTime > 3) {
-      playerRef.current?.seekTo(0, true);
+      if (!isRemoteControllingRef.current) {
+        playerRef.current?.seekTo(0, true);
+      }
       setCurrentTime(0);
       emitLiveSync("seek", { positionSec: 0 });
       return;
@@ -1435,10 +1787,12 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       if (!isPlaying) {
         resumeSeekSecRef.current = sec;
       }
-      try {
-        playerRef.current?.seekTo(sec, true);
-      } catch {
-        // ignore
+      if (!isRemoteControllingRef.current) {
+        try {
+          playerRef.current?.seekTo(sec, true);
+        } catch {
+          // ignore
+        }
       }
       savePlaybackSnapshot();
       emitLiveSync("seek", { positionSec: sec });
@@ -1446,31 +1800,162 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     [isPlaying, savePlaybackSnapshot, emitLiveSync]
   );
 
-  const setVolumeLevel = useCallback((vol: number) => {
-    setVolume(vol);
-    setIsMuted(vol === 0);
-    try {
-      playerRef.current?.setVolume(vol);
-      if (vol > 0) playerRef.current?.unMute();
-    } catch {
-      // ignore
-    }
-  }, []);
+  const setVolumeLevel = useCallback(
+    (vol: number) => {
+      cancelVolumeFade();
+      const clamped = Math.max(0, Math.min(100, Math.round(vol)));
+      setVolume(clamped);
+      volumeRef.current = clamped;
+      const muted = clamped === 0;
+      setIsMuted(muted);
+      isMutedRef.current = muted;
+      if (!isRemoteControllingRef.current) {
+        try {
+          playerRef.current?.setVolume(clamped);
+          if (clamped > 0) playerRef.current?.unMute();
+        } catch {
+          // ignore
+        }
+      } else {
+        emitLiveSync("volume_change", { volume: clamped, isMuted: muted }, false);
+      }
+    },
+    [cancelVolumeFade, emitLiveSync]
+  );
 
   const toggleMute = useCallback(() => {
-    try {
-      if (isMuted) {
-        playerRef.current?.unMute();
-        playerRef.current?.setVolume(volume || 80);
-        setIsMuted(false);
-      } else {
-        playerRef.current?.mute();
-        setIsMuted(true);
+    cancelVolumeFade();
+    const nextMuted = !isMuted;
+    setIsMuted(nextMuted);
+    isMutedRef.current = nextMuted;
+    if (!isRemoteControllingRef.current) {
+      try {
+        if (!nextMuted) {
+          playerRef.current?.unMute();
+          playerRef.current?.setVolume(volume || 80);
+        } else {
+          playerRef.current?.mute();
+        }
+      } catch {
+        // ignore
       }
-    } catch {
-      // ignore
+    } else {
+      emitLiveSync(
+        "volume_change",
+        { volume: volumeRef.current, isMuted: nextMuted },
+        false
+      );
     }
-  }, [isMuted, volume]);
+  }, [isMuted, volume, cancelVolumeFade, emitLiveSync]);
+
+  const transferPlaybackToDevice = useCallback(
+    (targetDeviceId: string) => {
+      const identity = getLocalDeviceIdentity();
+      const currentOutputId = audioOutputDeviceIdRef.current ?? identity.deviceId;
+      if (targetDeviceId === currentOutputId) return;
+
+      const track = currentTrackRef.current;
+      const wasPlaying = isPlayingRef.current;
+
+      if (targetDeviceId === identity.deviceId) {
+        // Pull audio output TO this device
+        const pos = Math.max(0, currentTimeRef.current);
+        setAudioOutputDeviceId(identity.deviceId);
+        setAudioOutputDeviceName(identity.deviceName);
+        setAudioOutputPlatform(identity.platform);
+        audioOutputDeviceIdRef.current = identity.deviceId;
+        audioOutputDeviceNameRef.current = identity.deviceName;
+        audioOutputPlatformRef.current = identity.platform;
+        isRemoteControllingRef.current = false;
+        activeLeaderIdRef.current = identity.deviceId;
+        setActiveDeviceName(identity.deviceName);
+
+        if (track && isValidYouTubeId(track.youtubeId)) {
+          if (wasPlaying) {
+            resumeSeekSecRef.current = pos > 1 ? pos : 0;
+            loadAndPlayVideo(track.youtubeId, Math.floor(pos));
+          } else {
+            resumeSeekSecRef.current = pos;
+            if (playerRef.current && playerReadyRef.current) {
+              try {
+                loadedVideoIdRef.current = track.youtubeId;
+                playerRef.current.cueVideoById({
+                  videoId: track.youtubeId,
+                  startSeconds: Math.floor(pos),
+                });
+              } catch {
+                // ignore
+              }
+            }
+          }
+        }
+
+        emitLiveSync(
+          "device_transfer",
+          {
+            audioOutputDeviceId: identity.deviceId,
+            audioOutputDeviceName: identity.deviceName,
+            audioOutputPlatform: identity.platform,
+            isPlaying: wasPlaying,
+            positionSec: pos,
+          },
+          true
+        );
+        showToast(`Saída de áudio transferida para ${identity.deviceName}`);
+        return;
+      }
+
+      // Push audio output TO another connected peer
+      const targetPeer = connectedPeersRef.current.find(
+        (p) => p.deviceId === targetDeviceId
+      );
+      if (!targetPeer) {
+        showToast("Dispositivo não está mais online");
+        return;
+      }
+
+      const exactPos =
+        !isRemoteControllingRef.current &&
+        playerRef.current &&
+        playerReadyRef.current
+          ? playerRef.current.getCurrentTime?.() ?? currentTimeRef.current
+          : currentTimeRef.current;
+
+      // Immediately silence local player so there is zero audio overlap/echo
+      cancelVolumeFade();
+      try {
+        playerRef.current?.pauseVideo();
+      } catch {
+        // ignore
+      }
+
+      setAudioOutputDeviceId(targetPeer.deviceId);
+      setAudioOutputDeviceName(targetPeer.deviceName);
+      setAudioOutputPlatform(targetPeer.platform);
+      audioOutputDeviceIdRef.current = targetPeer.deviceId;
+      audioOutputDeviceNameRef.current = targetPeer.deviceName;
+      audioOutputPlatformRef.current = targetPeer.platform;
+      isRemoteControllingRef.current = true;
+      activeLeaderIdRef.current = targetPeer.deviceId;
+      setActiveDeviceName(targetPeer.deviceName);
+      setCurrentTime(exactPos);
+      setIsBuffering(false);
+
+      emitLiveSync(
+        "device_transfer",
+        {
+          audioOutputDeviceId: targetPeer.deviceId,
+          audioOutputDeviceName: targetPeer.deviceName,
+          audioOutputPlatform: targetPeer.platform,
+          isPlaying: wasPlaying,
+          positionSec: exactPos,
+        },
+        true
+      );
+      showToast(`Tocando agora em ${targetPeer.deviceName} · Modo controle remoto`);
+    },
+    [cancelVolumeFade, loadAndPlayVideo, emitLiveSync, showToast]
+  );
 
   const toggleShuffle = useCallback(() => {
     setShuffle((prevShuffle) => {
@@ -1999,15 +2484,20 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     };
   }, []);
 
-  // Supabase Realtime Live Connection (Desktop <-> Mobile instant sync)
+  // Supabase Realtime Live Connection (Desktop <-> Mobile instant sync & Soundtrack Connect)
   useEffect(() => {
     const applyRemotePlayback = (payload: LivePlaybackPayload) => {
       if (!payload.currentTrack || !isValidYouTubeId(payload.currentTrack.youtubeId)) {
         return;
       }
 
+      const localIdentity = getLocalDeviceIdentity();
       const prevSeq = lastRemoteSeqByDeviceRef.current.get(payload.deviceId) ?? -1;
-      if (payload.reason !== "peer_welcome" && payload.seq <= prevSeq) {
+      if (
+        payload.reason !== "peer_welcome" &&
+        payload.reason !== "device_transfer" &&
+        payload.seq <= prevSeq
+      ) {
         return;
       }
       lastRemoteSeqByDeviceRef.current.set(payload.deviceId, payload.seq);
@@ -2015,9 +2505,56 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         syncSeqRef.current = payload.seq;
       }
 
-      activeLeaderIdRef.current = payload.deviceId;
-      setActiveDeviceName(payload.deviceName);
-      suppressBroadcastUntilRef.current = Date.now() + 1000;
+      const targetOutputId = payload.audioOutputDeviceId ?? payload.deviceId;
+      const targetOutputName = payload.audioOutputDeviceName ?? payload.deviceName;
+      const targetOutputPlatform = payload.audioOutputPlatform ?? payload.platform;
+      const shouldPlayLocally = targetOutputId === localIdentity.deviceId;
+
+      setAudioOutputDeviceId(targetOutputId);
+      setAudioOutputDeviceName(targetOutputName);
+      setAudioOutputPlatform(targetOutputPlatform);
+      audioOutputDeviceIdRef.current = targetOutputId;
+      audioOutputDeviceNameRef.current = targetOutputName;
+      audioOutputPlatformRef.current = targetOutputPlatform;
+      isRemoteControllingRef.current = !shouldPlayLocally;
+
+      activeLeaderIdRef.current = targetOutputId;
+      setActiveDeviceName(targetOutputName);
+      suppressBroadcastUntilRef.current = Date.now() + 900;
+
+      // Volume / Mute sync (remote control <-> active audio output)
+      if (typeof payload.volume === "number" || typeof payload.isMuted === "boolean") {
+        const nextVol =
+          typeof payload.volume === "number"
+            ? Math.max(0, Math.min(100, Math.round(payload.volume)))
+            : volumeRef.current;
+        const nextMuted =
+          typeof payload.isMuted === "boolean" ? payload.isMuted : isMutedRef.current;
+
+        if (payload.reason === "volume_change" || !shouldPlayLocally) {
+          setVolume(nextVol);
+          volumeRef.current = nextVol;
+          setIsMuted(nextMuted);
+          isMutedRef.current = nextMuted;
+          if (shouldPlayLocally && playerRef.current && playerReadyRef.current) {
+            cancelVolumeFade();
+            try {
+              if (nextMuted || nextVol === 0) {
+                playerRef.current.mute();
+              } else {
+                playerRef.current.unMute();
+                playerRef.current.setVolume(nextVol);
+              }
+            } catch {
+              // ignore
+            }
+          }
+        }
+      }
+
+      if (payload.reason === "volume_change") {
+        return;
+      }
 
       const incomingTrack = payload.currentTrack;
       setTracks((prev) =>
@@ -2053,6 +2590,59 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         !currentTrackRef.current ||
         currentTrackRef.current.youtubeId !== incomingTrack.youtubeId ||
         currentTrackRef.current.id !== incomingTrack.id;
+
+      // REMOTE CONTROL MODE: Another device owns audio output — silence local YT player & mirror UI state only
+      if (!shouldPlayLocally) {
+        cancelVolumeFade();
+        try {
+          playerRef.current?.pauseVideo();
+        } catch {
+          // ignore
+        }
+
+        if (isDifferentTrack) {
+          setCurrentTrack(incomingTrack);
+          lastTrackIdRef.current = incomingTrack.id;
+          if (playerRef.current && playerReadyRef.current) {
+            try {
+              loadedVideoIdRef.current = incomingTrack.youtubeId;
+              playerRef.current.cueVideoById({
+                videoId: incomingTrack.youtubeId,
+                startSeconds: Math.floor(targetSec),
+              });
+            } catch {
+              // ignore
+            }
+          } else {
+            pendingActionRef.current = {
+              videoId: incomingTrack.youtubeId,
+              autoplay: false,
+              startSeconds: Math.floor(targetSec),
+            };
+          }
+        }
+
+        setIsPlaying(Boolean(payload.isPlaying));
+        setIsBuffering(false);
+        const drift = Math.abs(currentTimeRef.current - targetSec);
+        if (
+          isDifferentTrack ||
+          payload.reason === "seek" ||
+          payload.reason === "play_pause" ||
+          payload.reason === "device_transfer" ||
+          payload.reason === "peer_welcome" ||
+          drift > 1.8
+        ) {
+          setCurrentTime(targetSec);
+          resumeSeekSecRef.current = payload.isPlaying ? 0 : targetSec;
+        }
+        return;
+      }
+
+      // THIS DEVICE IS THE ACTIVE AUDIO OUTPUT (transferred here or controlled remotely)
+      if (payload.reason === "device_transfer") {
+        showToast(`Tocando agora em ${localIdentity.deviceName}`);
+      }
 
       if (isDifferentTrack) {
         setCurrentTrack(incomingTrack);
@@ -2091,7 +2681,11 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       const player = playerRef.current;
       const ready = playerReadyRef.current;
 
-      if (payload.isPlaying && !isPlayingRef.current) {
+      if (
+        payload.isPlaying &&
+        (!isPlayingRef.current || payload.reason === "device_transfer")
+      ) {
+        cancelVolumeFade();
         setCurrentTime(targetSec);
         resumeSeekSecRef.current = targetSec > 1.5 ? targetSec : 0;
         if (player && ready && loadedVideoIdRef.current === incomingTrack.youtubeId) {
@@ -2101,6 +2695,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
               player.seekTo(targetSec, true);
             }
             player.playVideo();
+            fadeInOnResume();
           } catch {
             loadAndPlayVideo(incomingTrack.youtubeId, Math.floor(targetSec));
           }
@@ -2112,14 +2707,15 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         setIsBuffering(false);
         setCurrentTime(targetSec);
         resumeSeekSecRef.current = targetSec;
-        if (player && ready) {
-          try {
-            player.pauseVideo();
-            player.seekTo(targetSec, true);
-          } catch {
-            // ignore
+        fadeOutAndPause(() => {
+          if (player && ready) {
+            try {
+              player.seekTo(targetSec, true);
+            } catch {
+              // ignore
+            }
           }
-        }
+        });
       } else {
         const localPos =
           ready && player
@@ -2197,14 +2793,34 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     const handle = createLiveConnection({
       onPlaybackSync: applyRemotePlayback,
       onCatalogSync: applyRemoteCatalog,
-      onPeersChange: setConnectedPeers,
+      onPeersChange: (peers) => {
+        setConnectedPeers(peers);
+        const localIdentity = getLocalDeviceIdentity();
+        const currentOutputId = audioOutputDeviceIdRef.current;
+        // If the remote active audio device disconnected, cleanly return control to this device (paused at last pos)
+        if (
+          currentOutputId &&
+          currentOutputId !== localIdentity.deviceId &&
+          !peers.some((p) => p.deviceId === currentOutputId)
+        ) {
+          setAudioOutputDeviceId(localIdentity.deviceId);
+          setAudioOutputDeviceName(localIdentity.deviceName);
+          setAudioOutputPlatform(localIdentity.platform);
+          audioOutputDeviceIdRef.current = localIdentity.deviceId;
+          audioOutputDeviceNameRef.current = localIdentity.deviceName;
+          audioOutputPlatformRef.current = localIdentity.platform;
+          isRemoteControllingRef.current = false;
+          setIsPlaying(false);
+          resumeSeekSecRef.current = currentTimeRef.current;
+        }
+      },
       onStatusChange: setLiveStatus,
       onPeerStateRequest: () => {
         const localId = getLocalDeviceIdentity().deviceId;
-        const isLeader =
-          activeLeaderIdRef.current === localId ||
-          (!activeLeaderIdRef.current && isPlayingRef.current);
-        if (isLeader && currentTrackRef.current) {
+        const isAudioOwner =
+          audioOutputDeviceIdRef.current === localId ||
+          (!audioOutputDeviceIdRef.current && isPlayingRef.current);
+        if (isAudioOwner && currentTrackRef.current) {
           emitLiveSync("peer_welcome", undefined, false);
         }
       },
@@ -2215,24 +2831,19 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       liveHandleRef.current = null;
       handle?.dispose();
     };
-  }, [loadAndPlayVideo, emitLiveSync]);
+  }, [loadAndPlayVideo, emitLiveSync, cancelVolumeFade, fadeInOnResume, fadeOutAndPause, showToast]);
 
-  // Periodic Live Heartbeat + Cloud Position Checkpoint while playing as active leader
+  // Periodic Live Heartbeat + Cloud Position Checkpoint while playing as active audio output
   useEffect(() => {
     if (!isPlaying) return;
     const interval = setInterval(() => {
-      const localId = getLocalDeviceIdentity().deviceId;
-      if (
-        activeLeaderIdRef.current &&
-        activeLeaderIdRef.current !== localId &&
-        connectedPeersRef.current.length > 0
-      ) {
+      if (isRemoteControllingRef.current) {
         return;
       }
       if (currentTrackRef.current) {
         emitLiveSync("heartbeat", undefined, true);
       }
-    }, 5000);
+    }, 3500);
     return () => clearInterval(interval);
   }, [isPlaying, emitLiveSync]);
 
@@ -2258,7 +2869,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
     const silentAudio = silentAudioRef.current;
     if (silentAudio) {
-      if (currentTrack && isPlaying) {
+      if (currentTrack && isPlaying && !isRemoteControlling) {
         silentAudio.play().catch(() => {
           // Ignore autoplay restriction before user gesture
         });
@@ -2266,7 +2877,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         silentAudio.pause();
       }
     }
-  }, [currentTrack, isPlaying]);
+  }, [currentTrack, isPlaying, isRemoteControlling]);
 
   useEffect(() => {
     const canHandleMediaEvent = () => {
@@ -2487,7 +3098,15 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         liveStatus,
         connectedPeers,
         activeDeviceName,
+        localDeviceId,
         localDeviceName,
+        localPlatform,
+        audioOutputDeviceId,
+        audioOutputDeviceName,
+        audioOutputPlatform,
+        isRemoteControlling,
+        availableDevices,
+        transferPlaybackToDevice,
         ytHostRef,
       }}
     >
