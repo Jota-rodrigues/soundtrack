@@ -56,6 +56,19 @@ public class MainActivity extends BridgeActivity {
                 }
             });
         });
+
+        MediaPlaybackService.setNativeStateListener((stateJson) -> {
+            runOnUiThread(() -> {
+                if (getBridge() != null && getBridge().getWebView() != null) {
+                    WebView wv = getBridge().getWebView();
+                    String js =
+                        "window.dispatchEvent(new CustomEvent('st-native-player-state',{detail:" +
+                        stateJson +
+                        "}));";
+                    wv.evaluateJavascript(js, null);
+                }
+            });
+        });
     }
 
     private void requestNotificationPermissionIfNeeded() {
@@ -130,10 +143,24 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onDestroy() {
         MediaPlaybackService.setCommandDispatcher(null);
+        MediaPlaybackService.setNativeStateListener(null);
         super.onDestroy();
     }
 
+    private void startServiceCompat(Intent intent) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            ContextCompat.startForegroundService(MainActivity.this, intent);
+        } else {
+            startService(intent);
+        }
+    }
+
     public class SoundtrackJsBridge {
+
+        @JavascriptInterface
+        public boolean hasNativeAudio() {
+            return true;
+        }
 
         @JavascriptInterface
         public String getDeviceName() {
@@ -145,6 +172,75 @@ public class MainActivity extends BridgeActivity {
                 return model;
             }
             return "Soundtrack Android";
+        }
+
+        @JavascriptInterface
+        public void nativeLoadTrack(
+            String youtubeId,
+            String title,
+            String artist,
+            String coverUrl,
+            double startSeconds,
+            boolean autoplay,
+            int volume,
+            boolean isMuted
+        ) {
+            hasTrackLoaded = youtubeId != null && !youtubeId.isEmpty();
+            isCurrentlyPlaying = autoplay;
+
+            Intent i = new Intent(MainActivity.this, MediaPlaybackService.class);
+            i.setAction(MediaPlaybackService.ACTION_NATIVE_LOAD);
+            i.putExtra(MediaPlaybackService.EXTRA_YOUTUBE_ID, youtubeId);
+            i.putExtra(MediaPlaybackService.EXTRA_TITLE, title);
+            i.putExtra(MediaPlaybackService.EXTRA_ARTIST, artist);
+            i.putExtra(MediaPlaybackService.EXTRA_COVER_URL, coverUrl);
+            i.putExtra(MediaPlaybackService.EXTRA_START_SECONDS, startSeconds);
+            i.putExtra(MediaPlaybackService.EXTRA_AUTOPLAY, autoplay);
+            i.putExtra(MediaPlaybackService.EXTRA_VOLUME, volume);
+            i.putExtra(MediaPlaybackService.EXTRA_MUTED, isMuted);
+            startServiceCompat(i);
+        }
+
+        @JavascriptInterface
+        public void nativePlay() {
+            isCurrentlyPlaying = true;
+            Intent i = new Intent(MainActivity.this, MediaPlaybackService.class);
+            i.setAction(MediaPlaybackService.ACTION_NATIVE_PLAY);
+            startServiceCompat(i);
+        }
+
+        @JavascriptInterface
+        public void nativePause(boolean fadeOut) {
+            isCurrentlyPlaying = false;
+            Intent i = new Intent(MainActivity.this, MediaPlaybackService.class);
+            i.setAction(MediaPlaybackService.ACTION_NATIVE_PAUSE);
+            i.putExtra(MediaPlaybackService.EXTRA_FADE_OUT, fadeOut);
+            startServiceCompat(i);
+        }
+
+        @JavascriptInterface
+        public void nativeSeekTo(double seconds) {
+            Intent i = new Intent(MainActivity.this, MediaPlaybackService.class);
+            i.setAction(MediaPlaybackService.ACTION_NATIVE_SEEK);
+            i.putExtra(MediaPlaybackService.EXTRA_SEEK_SECONDS, seconds);
+            startServiceCompat(i);
+        }
+
+        @JavascriptInterface
+        public void nativeSetVolume(int volume, boolean isMuted) {
+            Intent i = new Intent(MainActivity.this, MediaPlaybackService.class);
+            i.setAction(MediaPlaybackService.ACTION_NATIVE_VOLUME);
+            i.putExtra(MediaPlaybackService.EXTRA_VOLUME, volume);
+            i.putExtra(MediaPlaybackService.EXTRA_MUTED, isMuted);
+            startServiceCompat(i);
+        }
+
+        @JavascriptInterface
+        public void nativeStopAudio() {
+            isCurrentlyPlaying = false;
+            Intent i = new Intent(MainActivity.this, MediaPlaybackService.class);
+            i.setAction(MediaPlaybackService.ACTION_NATIVE_STOP_AUDIO);
+            startService(i);
         }
 
         @JavascriptInterface
