@@ -59,3 +59,11 @@ export interface LivePeerDevice {
   platform: "desktop" | "mobile" | "web";
   onlineAt: string;
 }
+
+export interface ConnectDeviceInfo {
+  deviceId: string;
+  deviceName: string;
+  platform: "desktop" | "mobile" | "web";
+  isSelf: boolean;
+  isActiveAudio: boolean;
+}

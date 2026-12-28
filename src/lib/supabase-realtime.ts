@@ -18,6 +18,8 @@ export type LiveSyncReason =
   | "seek"
   | "queue_change"
   | "settings_change"
+  | "volume_change"
+  | "device_transfer"
   | "heartbeat"
   | "peer_welcome";
 
@@ -26,6 +28,10 @@ export interface LivePlaybackPayload {
   deviceId: string;
   deviceName: string;
   platform: "desktop" | "mobile" | "web";
+  /** Which device should actively output audio (Soundtrack Connect) */
+  audioOutputDeviceId?: string | null;
+  audioOutputDeviceName?: string | null;
+  audioOutputPlatform?: "desktop" | "mobile" | "web" | null;
   seq: number;
   sentAtMs: number;
   currentTrack: TrackItem | null;
@@ -37,6 +43,8 @@ export interface LivePlaybackPayload {
   durationSec: number;
   shuffle: boolean;
   repeat: "off" | "all" | "one";
+  volume?: number;
+  isMuted?: boolean;
 }
 
 export interface LiveCatalogPayload {
