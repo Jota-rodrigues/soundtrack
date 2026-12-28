@@ -10,6 +10,7 @@ const COMPLETED_WAVE_1_KEY = "st_mental_space_wave1_done";
 const COMPLETED_WAVE_2_KEY = "st_mental_space_wave2_done";
 const COMPLETED_WAVE_3_KEY = "st_mental_space_wave3_done";
 const COMPLETED_WAVE_4_KEY = "st_mental_space_wave4_done";
+const COMPLETED_WAVE_5_KEY = "st_mental_space_wave5_done";
 const COMPLETED_WAVE_1_IDS = new Set([
   "branching-playlists-1",
   "shuffle-play-playlist-1",
@@ -24,14 +25,15 @@ const COMPLETED_WAVE_4_IDS = new Set([
   "fill-missing-lyrics-1",
   "custom-red-cursor-1",
 ]);
+const COMPLETED_WAVE_5_IDS = new Set(["android-native-exoplayer-1"]);
 
 const DEFAULT_NOTES: MentalNoteItem[] = [
   {
     id: "android-native-exoplayer-1",
     title: "Áudio nativo em segundo plano no Android (ExoPlayer / Media3)",
-    tag: "Próxima Feature",
+    tag: "Concluído",
     description:
-      "Integrar o ExoPlayer (AndroidX Media3) diretamente no MediaPlaybackService.java para reproduzir o áudio nativamente no APK Android sem depender da WebView/iframe do YouTube quando o app for minimizado ou a tela desligar. Manter controles na notificação/tela de bloqueio, progresso sincronizado com a UI, fade-out suave e integração total com o Soundtrack Connect.",
+      "ExoPlayer (AndroidX Media3) integrado diretamente no MediaPlaybackService.java com resolvedor nativo de stream de áudio, ponte SoundtrackAndroidNative no MainActivity.java, controles na notificação/tela de bloqueio (incluindo seek), fade-out de 0,4s, handoff automático para o YouTube IFrame apenas no modo Videoclipe/Split e integração completa com o Soundtrack Connect.",
     createdAt: "2026-12-28",
   },
   {
@@ -135,6 +137,7 @@ export function MentalSpaceView() {
       const wave2Migrated = localStorage.getItem(COMPLETED_WAVE_2_KEY) === "1";
       const wave3Migrated = localStorage.getItem(COMPLETED_WAVE_3_KEY) === "1";
       const wave4Migrated = localStorage.getItem(COMPLETED_WAVE_4_KEY) === "1";
+      const wave5Migrated = localStorage.getItem(COMPLETED_WAVE_5_KEY) === "1";
       if (raw) {
         const parsed = JSON.parse(raw) as MentalNoteItem[];
         if (Array.isArray(parsed) && parsed.length > 0) {
@@ -154,6 +157,7 @@ export function MentalSpaceView() {
               (!wave2Migrated && COMPLETED_WAVE_2_IDS.has(n.id)) ||
               (!wave3Migrated && COMPLETED_WAVE_3_IDS.has(n.id)) ||
               (!wave4Migrated && COMPLETED_WAVE_4_IDS.has(n.id)) ||
+              (!wave5Migrated && COMPLETED_WAVE_5_IDS.has(n.id)) ||
               isWave4CustomFade;
             if (shouldMarkDone) {
               const latestDef = DEFAULT_NOTES.find((d) => d.id === n.id);
@@ -180,6 +184,9 @@ export function MentalSpaceView() {
       }
       if (!wave4Migrated) {
         localStorage.setItem(COMPLETED_WAVE_4_KEY, "1");
+      }
+      if (!wave5Migrated) {
+        localStorage.setItem(COMPLETED_WAVE_5_KEY, "1");
       }
     } catch {
       // ignore storage error

@@ -63,11 +63,15 @@ Espaço vivo para registrar pendências de arquitetura, ideias de produto e pró
 
 ---
 
+### 11. Áudio nativo em segundo plano no Android (ExoPlayer / Media3)
+- **Status:** `Concluído` · **Prioridade:** `Alta`
+- **Solução entregue:**
+  - Integração do **AndroidX Media3 ExoPlayer (`1.5.1`)** diretamente no `MediaPlaybackService.java` com `AudioAttributes` (`USAGE_MEDIA` / `AUDIO_CONTENT_TYPE_MUSIC`), foco automático de áudio, `WakeLock`/`WifiLock` e resolvedor nativo de stream YouTube (InnerTube `ANDROID` + fallback `IOS` com cache em memória).
+  - Ponte nativa estendida em `MainActivity.java` (`SoundtrackAndroidNative`: `hasNativeAudio`, `nativeLoadTrack`, `nativePlay`, `nativePause`, `nativeSeekTo`, `nativeSetVolume`, `nativeStopAudio`) emitindo eventos contínuos `st-native-player-state` (posição, duração, estado, geração) + controles na notificação/tela de bloqueio com barra de seek.
+  - Orquestração dual no `PlayerContext.tsx`: no APK Android (fora do modo Videoclipe/Split), o ExoPlayer nativo assume o áudio mantendo reprodução contínua com o app minimizado ou tela desligada, além de fade-out de 0,4s, troca automática de faixa, handoff instantâneo para o YouTube IFrame ao abrir Videoclipe/Split e silenciamento automático pelo **Soundtrack Connect**.
+
+---
+
 ## 📌 Próximas Pendências
 
-### 11. Áudio nativo em segundo plano no Android (ExoPlayer / Media3)
-- **Status:** `Próxima Feature` · **Prioridade:** `Alta`
-- **Conceito:** Substituir a dependência do `<iframe>` do YouTube na `WebView` quando o app estiver no Android (APK) por um player de áudio nativo (**ExoPlayer / Media3**) rodando diretamente dentro do `MediaPlaybackService.java`.
-- **Comportamento esperado:**
-  - Ao minimizar o Soundtrack, trocar de aplicativo ou desligar a tela no celular, a música continua tocando normalmente em segundo plano sem ser suspensa pelo `WebView`.
-  - Controles da notificação e tela de bloqueio (Play/Pause, Próxima, Anterior, barra de progresso/seek), fila, fade-out de 0,4s e sincronização em tempo real com o **Soundtrack Connect** funcionando em sincronia com o player nativo.
+*(Todas as features e ideias atuais estão concluídas!)*
