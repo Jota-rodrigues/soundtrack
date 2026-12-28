@@ -10,6 +10,9 @@ import android.content.Intent;
 import android.content.pm.ServiceInfo;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.media.AudioAttributes;
+import android.media.AudioFocusRequest;
+import android.media.AudioManager;
 import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.os.Handler;
@@ -19,44 +22,19 @@ import android.os.PowerManager;
 import android.support.v4.media.MediaMetadataCompat;
 import android.support.v4.media.session.MediaSessionCompat;
 import android.support.v4.media.session.PlaybackStateCompat;
-import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
-import androidx.annotation.OptIn;
 import androidx.core.app.NotificationCompat;
-import androidx.media3.common.AudioAttributes;
-import androidx.media3.common.C;
-import androidx.media3.common.MediaItem;
-import androidx.media3.common.PlaybackException;
-import androidx.media3.common.Player;
-import androidx.media3.common.util.UnstableApi;
-import androidx.media3.datasource.DefaultHttpDataSource;
-import androidx.media3.exoplayer.ExoPlayer;
-import androidx.media3.exoplayer.source.MediaSource;
-import androidx.media3.exoplayer.source.ProgressiveMediaSource;
-import java.io.BufferedReader;
 import java.io.InputStream;
-import java.io.InputStreamReader;
-import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
-import java.nio.charset.StandardCharsets;
-import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
-import org.json.JSONArray;
-import org.json.JSONObject;
 
-@OptIn(markerClass = UnstableApi.class)
 public class MediaPlaybackService extends Service {
 
     public interface CommandDispatcher {
         void onMediaCommand(String command);
-    }
-
-    public interface NativeStateListener {
-        void onNativePlayerState(String stateJson);
     }
 
     public static final String CHANNEL_ID = "soundtrack_media_channel";
@@ -68,54 +46,24 @@ public class MediaPlaybackService extends Service {
     public static final String ACTION_PREV = "com.soundtrack.mobile.ACTION_PREV";
     public static final String ACTION_STOP = "com.soundtrack.mobile.ACTION_STOP";
 
-    public static final String ACTION_NATIVE_LOAD = "com.soundtrack.mobile.ACTION_NATIVE_LOAD";
-    public static final String ACTION_NATIVE_PLAY = "com.soundtrack.mobile.ACTION_NATIVE_PLAY";
-    public static final String ACTION_NATIVE_PAUSE = "com.soundtrack.mobile.ACTION_NATIVE_PAUSE";
-    public static final String ACTION_NATIVE_SEEK = "com.soundtrack.mobile.ACTION_NATIVE_SEEK";
-    public static final String ACTION_NATIVE_VOLUME = "com.soundtrack.mobile.ACTION_NATIVE_VOLUME";
-    public static final String ACTION_NATIVE_STOP_AUDIO = "com.soundtrack.mobile.ACTION_NATIVE_STOP_AUDIO";
-
     public static final String EXTRA_TITLE = "extra_title";
     public static final String EXTRA_ARTIST = "extra_artist";
     public static final String EXTRA_COVER_URL = "extra_cover_url";
     public static final String EXTRA_IS_PLAYING = "extra_is_playing";
-    public static final String EXTRA_YOUTUBE_ID = "extra_youtube_id";
-    public static final String EXTRA_START_SECONDS = "extra_start_seconds";
-    public static final String EXTRA_AUTOPLAY = "extra_autoplay";
-    public static final String EXTRA_VOLUME = "extra_volume";
-    public static final String EXTRA_MUTED = "extra_muted";
-    public static final String EXTRA_FADE_OUT = "extra_fade_out";
-    public static final String EXTRA_SEEK_SECONDS = "extra_seek_seconds";
-
-    private static final String ANDROID_UA =
-        "com.google.android.youtube/20.10.38 (Linux; U; Android 14) gzip";
-    private static final String IOS_UA =
-        "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)";
+    public static final String EXTRA_POSITION_MS = "extra_position_ms";
+    public static final String EXTRA_DURATION_MS = "extra_duration_ms";
 
     private static volatile CommandDispatcher commandDispatcher;
-    private static volatile NativeStateListener nativeStateListener;
     private static volatile boolean activePlayback = false;
+    private static volatile boolean currentlyPlaying = false;
 
-    private static class CachedStream {
-        final String url;
-        final String userAgent;
-        final long expiresAtMs;
-
-        CachedStream(String url, String userAgent, long ttlMs) {
-            this.url = url;
-            this.userAgent = userAgent;
-            this.expiresAtMs = System.currentTimeMillis() + ttlMs;
-        }
-    }
-
-    private final Map<String, CachedStream> streamCache = new ConcurrentHashMap<>();
-    private final AtomicInteger loadGeneration = new AtomicInteger(0);
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
-    private final ExecutorService artworkExecutor = Executors.newSingleThreadExecutor();
-    private final ExecutorService streamExecutor = Executors.newCachedThreadPool();
+    private final ExecutorService artworkExecutor = Executors.newCachedThreadPool();
+    private final AtomicInteger coverGeneration = new AtomicInteger(0);
 
-    private ExoPlayer exoPlayer;
     private MediaSessionCompat mediaSession;
+    private AudioManager audioManager;
+    private AudioFocusRequest audioFocusRequest;
     private PowerManager.WakeLock wakeLock;
     private WifiManager.WifiLock wifiLock;
 
@@ -124,39 +72,22 @@ public class MediaPlaybackService extends Service {
     private String currentCoverUrl = "";
     private Bitmap currentArtwork = null;
     private boolean isPlaying = false;
-
-    private volatile boolean nativeModeActive = false;
-    private volatile String activeYoutubeId = "";
-    private volatile float targetVolume = 0.8f;
-    private volatile boolean isMuted = false;
-    private volatile boolean isFadingOut = false;
-    private volatile double lastMetadataDurationSec = 0;
-
-    private final Runnable progressTicker = new Runnable() {
-        @Override
-        public void run() {
-            if (!nativeModeActive || exoPlayer == null) return;
-            boolean playingNow = exoPlayer.isPlaying();
-            emitNativeState(playingNow ? "playing" : (exoPlayer.getPlaybackState() == Player.STATE_BUFFERING ? "buffering" : "paused"));
-            updateMediaSessionPosition();
-            if (playingNow || exoPlayer.getPlaybackState() == Player.STATE_BUFFERING) {
-                mainHandler.postDelayed(this, 250);
-            }
-        }
-    };
-
-    private Runnable activeFadeRunnable = null;
+    private long currentPositionMs = PlaybackStateCompat.PLAYBACK_POSITION_UNKNOWN;
+    private long currentDurationMs = 0L;
 
     public static void setCommandDispatcher(CommandDispatcher dispatcher) {
         commandDispatcher = dispatcher;
     }
 
-    public static void setNativeStateListener(NativeStateListener listener) {
-        nativeStateListener = listener;
+    /** Returns true while a track is actively playing so BackgroundWebView keeps audio alive. */
+    public static boolean isPlaybackActive() {
+        return activePlayback && currentlyPlaying;
     }
 
-    public static boolean isPlaybackActive() {
-        return activePlayback;
+    /** Updates playing flag synchronously from MainActivity to avoid race when user hits Home right after Play. */
+    public static void setPlayingHint(boolean hasTrack, boolean playing) {
+        activePlayback = hasTrack;
+        currentlyPlaying = playing;
     }
 
     private static void dispatchToWeb(String cmd) {
@@ -166,10 +97,21 @@ public class MediaPlaybackService extends Service {
         }
     }
 
+    private final AudioManager.OnAudioFocusChangeListener audioFocusListener = (focusChange) -> {
+        if (focusChange == AudioManager.AUDIOFOCUS_LOSS || focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
+            // Only pause on genuine external focus loss (calls / another music app)
+            dispatchToWeb("pause");
+        } else if (focusChange == AudioManager.AUDIOFOCUS_GAIN) {
+            // Focus regained
+        }
+    };
+
     @Override
     public void onCreate() {
         super.onCreate();
         createNotificationChannel();
+
+        audioManager = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
 
         PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
         if (pm != null) {
@@ -183,93 +125,17 @@ public class MediaPlaybackService extends Service {
             wifiLock.setReferenceCounted(false);
         }
 
-        AudioAttributes audioAttributes = new AudioAttributes.Builder()
-            .setUsage(C.USAGE_MEDIA)
-            .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
-            .build();
-
-        exoPlayer = new ExoPlayer.Builder(this)
-            .setAudioAttributes(audioAttributes, true)
-            .setHandleAudioBecomingNoisy(true)
-            .build();
-
-        exoPlayer.addListener(
-            new Player.Listener() {
-                @Override
-                public void onPlaybackStateChanged(int playbackState) {
-                    if (!nativeModeActive) return;
-                    if (playbackState == Player.STATE_BUFFERING) {
-                        emitNativeState("buffering");
-                        scheduleProgressTicker();
-                    } else if (playbackState == Player.STATE_READY) {
-                        long durMs = exoPlayer.getDuration();
-                        if (durMs > 0 && durMs != C.TIME_UNSET) {
-                            lastMetadataDurationSec = durMs / 1000.0;
-                        }
-                        boolean playingNow = exoPlayer.getPlayWhenReady();
-                        isPlaying = playingNow;
-                        emitNativeState(playingNow ? "playing" : "paused");
-                        updateSessionAndNotification();
-                        if (playingNow) {
-                            scheduleProgressTicker();
-                        }
-                    } else if (playbackState == Player.STATE_ENDED) {
-                        isPlaying = false;
-                        releaseLocks();
-                        emitNativeState("ended");
-                        updateSessionAndNotification();
-                    } else if (playbackState == Player.STATE_IDLE) {
-                        emitNativeState("idle");
-                    }
-                }
-
-                @Override
-                public void onIsPlayingChanged(boolean isPlayingNow) {
-                    if (!nativeModeActive || isFadingOut) return;
-                    isPlaying = isPlayingNow;
-                    if (isPlayingNow) {
-                        acquireLocks();
-                        scheduleProgressTicker();
-                    } else if (exoPlayer.getPlaybackState() != Player.STATE_BUFFERING) {
-                        releaseLocks();
-                    }
-                    emitNativeState(isPlayingNow ? "playing" : "paused");
-                    updateSessionAndNotification();
-                }
-
-                @Override
-                public void onPlayerError(@NonNull PlaybackException error) {
-                    if (!nativeModeActive) return;
-                    if (!activeYoutubeId.isEmpty()) {
-                        streamCache.remove(activeYoutubeId);
-                    }
-                    isPlaying = false;
-                    releaseLocks();
-                    emitNativeState("error");
-                    updateSessionAndNotification();
-                }
-            }
-        );
-
         mediaSession = new MediaSessionCompat(this, "SoundtrackMediaSession");
         mediaSession.setCallback(
             new MediaSessionCompat.Callback() {
                 @Override
                 public void onPlay() {
-                    if (commandDispatcher != null) {
-                        dispatchToWeb("play");
-                    } else if (nativeModeActive && exoPlayer != null) {
-                        resumeNativePlayback();
-                    }
+                    dispatchToWeb("play");
                 }
 
                 @Override
                 public void onPause() {
-                    if (commandDispatcher != null) {
-                        dispatchToWeb("pause");
-                    } else if (nativeModeActive && exoPlayer != null) {
-                        pauseNativePlayback(true);
-                    }
+                    dispatchToWeb("pause");
                 }
 
                 @Override
@@ -284,20 +150,12 @@ public class MediaPlaybackService extends Service {
 
                 @Override
                 public void onStop() {
-                    if (commandDispatcher != null) {
-                        dispatchToWeb("stop");
-                    } else if (nativeModeActive && exoPlayer != null) {
-                        pauseNativePlayback(false);
-                    }
+                    dispatchToWeb("stop");
                 }
 
                 @Override
                 public void onSeekTo(long pos) {
-                    if (nativeModeActive && exoPlayer != null) {
-                        exoPlayer.seekTo(Math.max(0L, pos));
-                        emitNativeState(exoPlayer.isPlaying() ? "playing" : "paused");
-                        updateMediaSessionPosition();
-                    }
+                    dispatchToWeb("seek:" + Math.max(0L, pos / 1000L));
                 }
             }
         );
@@ -312,12 +170,7 @@ public class MediaPlaybackService extends Service {
 
         String action = intent.getAction();
         if (ACTION_PLAY_PAUSE.equals(action)) {
-            if (commandDispatcher != null) {
-                dispatchToWeb("toggle");
-            } else if (nativeModeActive && exoPlayer != null) {
-                if (exoPlayer.isPlaying()) pauseNativePlayback(true);
-                else resumeNativePlayback();
-            }
+            dispatchToWeb("toggle");
             return START_STICKY;
         } else if (ACTION_NEXT.equals(action)) {
             dispatchToWeb("next");
@@ -327,74 +180,12 @@ public class MediaPlaybackService extends Service {
             return START_STICKY;
         } else if (ACTION_STOP.equals(action)) {
             activePlayback = false;
-            nativeModeActive = false;
-            stopExoPlayerInternal();
+            currentlyPlaying = false;
+            releaseAudioFocus();
             releaseLocks();
             stopForeground(true);
             stopSelf();
             return START_NOT_STICKY;
-        } else if (ACTION_NATIVE_STOP_AUDIO.equals(action)) {
-            nativeModeActive = false;
-            cancelFadeOut();
-            mainHandler.removeCallbacks(progressTicker);
-            stopExoPlayerInternal();
-            return START_STICKY;
-        } else if (ACTION_NATIVE_LOAD.equals(action)) {
-            String youtubeId = intent.getStringExtra(EXTRA_YOUTUBE_ID);
-            String title = intent.getStringExtra(EXTRA_TITLE);
-            String artist = intent.getStringExtra(EXTRA_ARTIST);
-            String coverUrl = intent.getStringExtra(EXTRA_COVER_URL);
-            double startSeconds = intent.getDoubleExtra(EXTRA_START_SECONDS, 0.0);
-            boolean autoplay = intent.getBooleanExtra(EXTRA_AUTOPLAY, true);
-            int volumeInt = intent.getIntExtra(EXTRA_VOLUME, 80);
-            boolean muted = intent.getBooleanExtra(EXTRA_MUTED, false);
-
-            if (title != null && !title.isEmpty()) currentTitle = title;
-            if (artist != null && !artist.isEmpty()) currentArtist = artist;
-            if (coverUrl != null && !coverUrl.isEmpty() && !coverUrl.equals(currentCoverUrl)) {
-                currentCoverUrl = coverUrl;
-                loadArtworkAsync(coverUrl);
-            }
-
-            targetVolume = Math.max(0f, Math.min(1f, volumeInt / 100f));
-            isMuted = muted;
-            activePlayback = true;
-            nativeModeActive = true;
-            isPlaying = autoplay;
-
-            if (autoplay) acquireLocks();
-            else releaseLocks();
-
-            updateSessionAndNotification();
-            if (youtubeId != null && !youtubeId.isEmpty()) {
-                loadAndPlayNativeTrack(youtubeId, startSeconds, autoplay);
-            }
-            return START_STICKY;
-        } else if (ACTION_NATIVE_PLAY.equals(action)) {
-            nativeModeActive = true;
-            resumeNativePlayback();
-            return START_STICKY;
-        } else if (ACTION_NATIVE_PAUSE.equals(action)) {
-            boolean fadeOut = intent.getBooleanExtra(EXTRA_FADE_OUT, true);
-            pauseNativePlayback(fadeOut);
-            return START_STICKY;
-        } else if (ACTION_NATIVE_SEEK.equals(action)) {
-            double seekSec = intent.getDoubleExtra(EXTRA_SEEK_SECONDS, 0.0);
-            if (exoPlayer != null && nativeModeActive) {
-                exoPlayer.seekTo(Math.max(0L, (long) (seekSec * 1000.0)));
-                emitNativeState(exoPlayer.isPlaying() ? "playing" : "paused");
-                updateMediaSessionPosition();
-            }
-            return START_STICKY;
-        } else if (ACTION_NATIVE_VOLUME.equals(action)) {
-            int volumeInt = intent.getIntExtra(EXTRA_VOLUME, 80);
-            boolean muted = intent.getBooleanExtra(EXTRA_MUTED, false);
-            targetVolume = Math.max(0f, Math.min(1f, volumeInt / 100f));
-            isMuted = muted;
-            if (exoPlayer != null && !isFadingOut) {
-                exoPlayer.setVolume(isMuted ? 0f : targetVolume);
-            }
-            return START_STICKY;
         }
 
         if (ACTION_UPDATE.equals(action)) {
@@ -402,19 +193,34 @@ public class MediaPlaybackService extends Service {
             String artist = intent.getStringExtra(EXTRA_ARTIST);
             String coverUrl = intent.getStringExtra(EXTRA_COVER_URL);
             boolean playing = intent.getBooleanExtra(EXTRA_IS_PLAYING, false);
+            long posMs = intent.getLongExtra(EXTRA_POSITION_MS, PlaybackStateCompat.PLAYBACK_POSITION_UNKNOWN);
+            long durMs = intent.getLongExtra(EXTRA_DURATION_MS, 0L);
 
             if (title != null && !title.isEmpty()) currentTitle = title;
-            if (artist != null && !artist.isEmpty()) currentArtist = artist;
-            if (!nativeModeActive) {
-                isPlaying = playing;
-                if (playing) acquireLocks();
-                else releaseLocks();
-            }
-            activePlayback = true;
+            if (artist != null) currentArtist = artist;
+            if (posMs >= 0L) currentPositionMs = posMs;
+            if (durMs > 0L) currentDurationMs = durMs;
 
-            if (coverUrl != null && !coverUrl.isEmpty() && !coverUrl.equals(currentCoverUrl)) {
-                currentCoverUrl = coverUrl;
-                loadArtworkAsync(coverUrl);
+            isPlaying = playing;
+            activePlayback = true;
+            currentlyPlaying = playing;
+
+            if (playing) {
+                requestAudioFocus();
+                acquireLocks();
+            } else {
+                releaseLocks();
+            }
+
+            // Always reset stale artwork IMMEDIATELY when coverUrl changes so an older track's cover never lingers!
+            String nextCover = coverUrl != null ? coverUrl.trim() : "";
+            if (!nextCover.equals(currentCoverUrl)) {
+                currentCoverUrl = nextCover;
+                currentArtwork = null;
+                int gen = coverGeneration.incrementAndGet();
+                if (!nextCover.isEmpty()) {
+                    loadArtworkAsync(nextCover, gen);
+                }
             }
 
             updateSessionAndNotification();
@@ -423,404 +229,61 @@ public class MediaPlaybackService extends Service {
         return START_STICKY;
     }
 
-    private void loadAndPlayNativeTrack(final String youtubeId, final double startSeconds, final boolean autoplay) {
-        final int gen = loadGeneration.incrementAndGet();
-        activeYoutubeId = youtubeId;
-        lastMetadataDurationSec = 0;
-
-        cancelFadeOut();
-        if (exoPlayer != null) {
-            exoPlayer.stop();
-            exoPlayer.clearMediaItems();
-        }
-
-        if (autoplay) {
-            emitNativeState("buffering");
-        }
-
-        CachedStream cached = streamCache.get(youtubeId);
-        if (cached != null && System.currentTimeMillis() < cached.expiresAtMs) {
-            prepareExoPlayer(youtubeId, cached, startSeconds, autoplay, gen);
-            return;
-        }
-
-        streamExecutor.execute(() -> {
-            CachedStream resolved = resolveYouTubeAudioStream(youtubeId);
-            mainHandler.post(() -> {
-                if (gen != loadGeneration.get() || !nativeModeActive) {
+    private void loadArtworkAsync(final String urlStr, final int gen) {
+        artworkExecutor.execute(() -> {
+            Bitmap bmp = downloadBitmapFollowingRedirects(urlStr, 0);
+            if (bmp == null) {
+                // Retry once after brief pause on flaky mobile connection
+                try {
+                    Thread.sleep(600);
+                } catch (InterruptedException ignored) {
                     return;
                 }
-                if (resolved == null) {
-                    isPlaying = false;
-                    releaseLocks();
-                    emitNativeState("error");
-                    updateSessionAndNotification();
-                    return;
-                }
-                streamCache.put(youtubeId, resolved);
-                prepareExoPlayer(youtubeId, resolved, startSeconds, autoplay, gen);
-            });
+                if (gen != coverGeneration.get()) return;
+                bmp = downloadBitmapFollowingRedirects(urlStr, 0);
+            }
+            if (bmp != null) {
+                final Bitmap finalBmp = scaleArtworkIfNeeded(bmp);
+                mainHandler.post(() -> {
+                    if (gen == coverGeneration.get() && urlStr.equals(currentCoverUrl)) {
+                        currentArtwork = finalBmp;
+                        updateSessionAndNotification();
+                    }
+                });
+            }
         });
     }
 
-    private void prepareExoPlayer(
-        String youtubeId,
-        CachedStream stream,
-        double startSeconds,
-        boolean autoplay,
-        int gen
-    ) {
-        if (exoPlayer == null || gen != loadGeneration.get() || !nativeModeActive) return;
-
-        DefaultHttpDataSource.Factory dataSourceFactory = new DefaultHttpDataSource.Factory()
-            .setUserAgent(stream.userAgent)
-            .setAllowCrossProtocolRedirects(true)
-            .setConnectTimeoutMs(10000)
-            .setReadTimeoutMs(15000);
-
-        MediaSource mediaSource = new ProgressiveMediaSource.Factory(dataSourceFactory)
-            .createMediaSource(MediaItem.fromUri(stream.url));
-
-        long startMs = Math.max(0L, (long) (startSeconds * 1000.0));
-        exoPlayer.setVolume(isMuted ? 0f : targetVolume);
-        exoPlayer.setMediaSource(mediaSource, startMs);
-        exoPlayer.setPlayWhenReady(autoplay);
-        exoPlayer.prepare();
-
-        if (autoplay) {
-            acquireLocks();
-            scheduleProgressTicker();
-        }
-    }
-
-    private void resumeNativePlayback() {
-        if (exoPlayer == null) return;
-        cancelFadeOut();
-        isPlaying = true;
-        acquireLocks();
-        exoPlayer.setVolume(isMuted ? 0f : targetVolume);
-        exoPlayer.setPlayWhenReady(true);
-        exoPlayer.play();
-        emitNativeState("playing");
-        scheduleProgressTicker();
-        updateSessionAndNotification();
-    }
-
-    private void pauseNativePlayback(boolean fadeOut) {
-        if (exoPlayer == null) return;
-        cancelFadeOut();
-        isPlaying = false;
-        releaseLocks();
-        mainHandler.removeCallbacks(progressTicker);
-
-        float startVol = isMuted ? 0f : targetVolume;
-        if (!fadeOut || startVol <= 0.01f || !exoPlayer.isPlaying()) {
-            exoPlayer.setPlayWhenReady(false);
-            exoPlayer.pause();
-            exoPlayer.setVolume(isMuted ? 0f : targetVolume);
-            emitNativeState("paused");
-            updateSessionAndNotification();
-            return;
-        }
-
-        // Smooth 0.4s exponential fade-out before pausing
-        isFadingOut = true;
-        final long startMs = System.currentTimeMillis();
-        final long durationMs = 400L;
-        emitNativeState("paused");
-        updateSessionAndNotification();
-
-        activeFadeRunnable = new Runnable() {
-            @Override
-            public void run() {
-                if (!isFadingOut || exoPlayer == null) return;
-                long elapsed = System.currentTimeMillis() - startMs;
-                float progress = Math.min(1f, elapsed / (float) durationMs);
-                float eased = (float) Math.pow(1f - progress, 1.45);
-                exoPlayer.setVolume(Math.max(0f, startVol * eased));
-                if (progress < 1f) {
-                    mainHandler.postDelayed(this, 25);
-                } else {
-                    isFadingOut = false;
-                    activeFadeRunnable = null;
-                    exoPlayer.setPlayWhenReady(false);
-                    exoPlayer.pause();
-                    exoPlayer.setVolume(isMuted ? 0f : targetVolume);
-                }
-            }
-        };
-        mainHandler.post(activeFadeRunnable);
-    }
-
-    private void cancelFadeOut() {
-        isFadingOut = false;
-        if (activeFadeRunnable != null) {
-            mainHandler.removeCallbacks(activeFadeRunnable);
-            activeFadeRunnable = null;
-        }
-        if (exoPlayer != null) {
-            exoPlayer.setVolume(isMuted ? 0f : targetVolume);
-        }
-    }
-
-    private void stopExoPlayerInternal() {
-        loadGeneration.incrementAndGet();
-        if (exoPlayer != null) {
-            exoPlayer.setPlayWhenReady(false);
-            exoPlayer.stop();
-            exoPlayer.clearMediaItems();
-        }
-    }
-
-    private void scheduleProgressTicker() {
-        mainHandler.removeCallbacks(progressTicker);
-        mainHandler.postDelayed(progressTicker, 250);
-    }
-
-    private void emitNativeState(String state) {
-        NativeStateListener listener = nativeStateListener;
-        if (listener == null || !nativeModeActive) return;
-        try {
-            double posSec = exoPlayer != null ? Math.max(0.0, exoPlayer.getCurrentPosition() / 1000.0) : 0.0;
-            long durMs = exoPlayer != null ? exoPlayer.getDuration() : C.TIME_UNSET;
-            double durSec = (durMs > 0 && durMs != C.TIME_UNSET) ? (durMs / 1000.0) : lastMetadataDurationSec;
-
-            JSONObject obj = new JSONObject();
-            obj.put("youtubeId", activeYoutubeId);
-            obj.put("state", state);
-            obj.put("isPlaying", isPlaying);
-            obj.put("isBuffering", "buffering".equals(state));
-            obj.put("positionSec", posSec);
-            obj.put("durationSec", durSec);
-            obj.put("generation", loadGeneration.get());
-            listener.onNativePlayerState(obj.toString());
-        } catch (Exception ignored) {}
-    }
-
     @Nullable
-    private CachedStream resolveYouTubeAudioStream(String youtubeId) {
-        CachedStream androidRes = queryInnerTube(
-            youtubeId,
-            "ANDROID",
-            "20.10.38",
-            ANDROID_UA,
-            34,
-            null
-        );
-        if (androidRes != null) return androidRes;
-
-        CachedStream iosRes = queryInnerTube(
-            youtubeId,
-            "IOS",
-            "20.10.4",
-            IOS_UA,
-            0,
-            "iPhone16,2"
-        );
-        if (iosRes != null) return iosRes;
-
-        CachedStream pipedRes = queryPiped(youtubeId);
-        if (pipedRes != null) return pipedRes;
-
-        return queryInvidious(youtubeId);
-    }
-
-    @Nullable
-    private CachedStream queryPiped(String youtubeId) {
-        String[] hosts = {
-            "https://pipedapi.kavin.rocks",
-            "https://api.piped.private.coffee"
-        };
-        for (String host : hosts) {
-            HttpURLConnection conn = null;
-            try {
-                URL url = new URL(host + "/streams/" + youtubeId);
-                conn = (HttpURLConnection) url.openConnection();
-                conn.setRequestMethod("GET");
-                conn.setConnectTimeout(6000);
-                conn.setReadTimeout(6000);
-                conn.setRequestProperty("User-Agent", "Soundtrack/1.0");
-                if (conn.getResponseCode() < 200 || conn.getResponseCode() >= 300) continue;
-
-                StringBuilder sb = new StringBuilder();
-                try (BufferedReader reader = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
-                    String line;
-                    while ((line = reader.readLine()) != null) sb.append(line);
-                }
-                JSONObject resp = new JSONObject(sb.toString());
-                JSONArray audioStreams = resp.optJSONArray("audioStreams");
-                if (audioStreams == null) continue;
-
-                String bestUrl = null;
-                int bestScore = -1;
-                for (int i = 0; i < audioStreams.length(); i++) {
-                    JSONObject fmt = audioStreams.optJSONObject(i);
-                    if (fmt == null) continue;
-                    String streamUrl = fmt.optString("url", "");
-                    String mime = fmt.optString("mimeType", "");
-                    if (streamUrl.isEmpty()) continue;
-                    int bitrate = fmt.optInt("bitrate", 0);
-                    int score = (bitrate / 1000) + (mime.contains("audio/mp4") ? 5000 : 1000);
-                    if (score > bestScore) {
-                        bestScore = score;
-                        bestUrl = streamUrl;
-                    }
-                }
-                if (bestUrl != null) {
-                    return new CachedStream(bestUrl, "Soundtrack/1.0", 25L * 60L * 1000L);
-                }
-            } catch (Exception ignored) {
-            } finally {
-                if (conn != null) conn.disconnect();
-            }
-        }
-        return null;
-    }
-
-    @Nullable
-    private CachedStream queryInvidious(String youtubeId) {
-        String[] hosts = {
-            "https://inv.nadeko.net",
-            "https://yewtu.be"
-        };
-        for (String host : hosts) {
-            HttpURLConnection conn = null;
-            try {
-                URL url = new URL(host + "/api/v1/videos/" + youtubeId);
-                conn = (HttpURLConnection) url.openConnection();
-                conn.setRequestMethod("GET");
-                conn.setConnectTimeout(6000);
-                conn.setReadTimeout(6000);
-                conn.setRequestProperty("User-Agent", "Soundtrack/1.0");
-                if (conn.getResponseCode() < 200 || conn.getResponseCode() >= 300) continue;
-
-                StringBuilder sb = new StringBuilder();
-                try (BufferedReader reader = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
-                    String line;
-                    while ((line = reader.readLine()) != null) sb.append(line);
-                }
-                JSONObject resp = new JSONObject(sb.toString());
-                JSONArray formats = resp.optJSONArray("adaptiveFormats");
-                if (formats == null) continue;
-
-                String bestUrl = null;
-                int bestScore = -1;
-                for (int i = 0; i < formats.length(); i++) {
-                    JSONObject fmt = formats.optJSONObject(i);
-                    if (fmt == null) continue;
-                    String streamUrl = fmt.optString("url", "");
-                    String type = fmt.optString("type", "");
-                    if (streamUrl.isEmpty() || !type.startsWith("audio/")) continue;
-                    int bitrate = fmt.optInt("bitrate", 0);
-                    int score = (bitrate / 1000) + (type.contains("audio/mp4") ? 5000 : 1000);
-                    if (score > bestScore) {
-                        bestScore = score;
-                        bestUrl = streamUrl;
-                    }
-                }
-                if (bestUrl != null) {
-                    return new CachedStream(bestUrl, "Soundtrack/1.0", 25L * 60L * 1000L);
-                }
-            } catch (Exception ignored) {
-            } finally {
-                if (conn != null) conn.disconnect();
-            }
-        }
-        return null;
-    }
-
-    @Nullable
-    private CachedStream queryInnerTube(
-        String youtubeId,
-        String clientName,
-        String clientVersion,
-        String userAgent,
-        int androidSdk,
-        @Nullable String deviceModel
-    ) {
+    private Bitmap downloadBitmapFollowingRedirects(String urlStr, int depth) {
+        if (depth > 4) return null;
         HttpURLConnection conn = null;
         try {
-            URL url = new URL("https://www.youtube.com/youtubei/v1/player?prettyPrint=false");
+            URL url = new URL(urlStr);
             conn = (HttpURLConnection) url.openConnection();
-            conn.setRequestMethod("POST");
+            conn.setInstanceFollowRedirects(true);
             conn.setConnectTimeout(8000);
             conn.setReadTimeout(8000);
-            conn.setDoOutput(true);
-            conn.setRequestProperty("Content-Type", "application/json");
-            conn.setRequestProperty("User-Agent", userAgent);
+            conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/124.0.0.0 Mobile Safari/537.36");
+            conn.setDoInput(true);
+            conn.connect();
 
-            JSONObject client = new JSONObject();
-            client.put("clientName", clientName);
-            client.put("clientVersion", clientVersion);
-            client.put("hl", "pt");
-            client.put("gl", "BR");
-            if (androidSdk > 0) client.put("androidSdkVersion", androidSdk);
-            if (deviceModel != null) client.put("deviceModel", deviceModel);
-
-            JSONObject context = new JSONObject();
-            context.put("client", client);
-
-            JSONObject body = new JSONObject();
-            body.put("context", context);
-            body.put("videoId", youtubeId);
-            body.put("contentCheckOk", true);
-            body.put("racyCheckOk", true);
-
-            try (OutputStream os = conn.getOutputStream()) {
-                os.write(body.toString().getBytes(StandardCharsets.UTF_8));
-            }
-
-            if (conn.getResponseCode() < 200 || conn.getResponseCode() >= 300) {
-                return null;
-            }
-
-            StringBuilder sb = new StringBuilder();
-            try (BufferedReader reader = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
-                String line;
-                while ((line = reader.readLine()) != null) {
-                    sb.append(line);
+            int code = conn.getResponseCode();
+            if (code == HttpURLConnection.HTTP_MOVED_PERM ||
+                code == HttpURLConnection.HTTP_MOVED_TEMP ||
+                code == HttpURLConnection.HTTP_SEE_OTHER ||
+                code == 307 || code == 308) {
+                String location = conn.getHeaderField("Location");
+                if (location != null && !location.isEmpty()) {
+                    URL resolved = new URL(url, location);
+                    return downloadBitmapFollowingRedirects(resolved.toString(), depth + 1);
                 }
             }
+            if (code < 200 || code >= 300) return null;
 
-            JSONObject resp = new JSONObject(sb.toString());
-            JSONObject playability = resp.optJSONObject("playabilityStatus");
-            if (playability == null || !"OK".equals(playability.optString("status"))) {
-                return null;
+            try (InputStream is = conn.getInputStream()) {
+                return BitmapFactory.decodeStream(is);
             }
-
-            JSONObject streamingData = resp.optJSONObject("streamingData");
-            if (streamingData == null) return null;
-
-            JSONArray adaptive = streamingData.optJSONArray("adaptiveFormats");
-            if (adaptive == null) return null;
-
-            String bestUrl = null;
-            int bestScore = -1;
-
-            for (int i = 0; i < adaptive.length(); i++) {
-                JSONObject fmt = adaptive.optJSONObject(i);
-                if (fmt == null) continue;
-                String mime = fmt.optString("mimeType", "");
-                String streamUrl = fmt.optString("url", "");
-                if (!mime.startsWith("audio/") || streamUrl.isEmpty()) continue;
-
-                int itag = fmt.optInt("itag", 0);
-                int bitrate = fmt.optInt("bitrate", 0);
-                int score = bitrate / 1000;
-                // Strongly prefer standard AAC M4A itag 140 (universal Android hardware decode)
-                if (itag == 140) score += 10000;
-                else if (mime.contains("audio/mp4")) score += 5000;
-                else if (itag == 251) score += 3000;
-
-                if (score > bestScore) {
-                    bestScore = score;
-                    bestUrl = streamUrl;
-                }
-            }
-
-            if (bestUrl == null) return null;
-            // Cache audio stream URL for 30 minutes
-            return new CachedStream(bestUrl, userAgent, 30L * 60L * 1000L);
         } catch (Exception ignored) {
             return null;
         } finally {
@@ -828,28 +291,16 @@ public class MediaPlaybackService extends Service {
         }
     }
 
-    private void loadArtworkAsync(final String urlStr) {
-        artworkExecutor.execute(() -> {
-            try {
-                URL url = new URL(urlStr);
-                HttpURLConnection conn = (HttpURLConnection) url.openConnection();
-                conn.setConnectTimeout(6000);
-                conn.setReadTimeout(6000);
-                conn.setDoInput(true);
-                conn.connect();
-                try (InputStream is = conn.getInputStream()) {
-                    Bitmap bmp = BitmapFactory.decodeStream(is);
-                    if (bmp != null && urlStr.equals(currentCoverUrl)) {
-                        currentArtwork = bmp;
-                        mainHandler.post(this::updateSessionAndNotification);
-                    }
-                }
-            } catch (Exception ignored) {}
-        });
+    private Bitmap scaleArtworkIfNeeded(Bitmap src) {
+        int maxDim = 512;
+        int w = src.getWidth();
+        int h = src.getHeight();
+        if (w <= maxDim && h <= maxDim) return src;
+        float ratio = Math.min((float) maxDim / w, (float) maxDim / h);
+        return Bitmap.createScaledBitmap(src, Math.max(1, Math.round(w * ratio)), Math.max(1, Math.round(h * ratio)), true);
     }
 
-    private void updateMediaSessionPosition() {
-        if (mediaSession == null) return;
+    private void updateSessionAndNotification() {
         long actions =
             PlaybackStateCompat.ACTION_PLAY |
             PlaybackStateCompat.ACTION_PAUSE |
@@ -859,39 +310,34 @@ public class MediaPlaybackService extends Service {
             PlaybackStateCompat.ACTION_SEEK_TO |
             PlaybackStateCompat.ACTION_STOP;
 
-        long posMs = (nativeModeActive && exoPlayer != null)
-            ? Math.max(0L, exoPlayer.getCurrentPosition())
-            : PlaybackStateCompat.PLAYBACK_POSITION_UNKNOWN;
-
         PlaybackStateCompat state = new PlaybackStateCompat.Builder()
             .setActions(actions)
             .setState(
                 isPlaying ? PlaybackStateCompat.STATE_PLAYING : PlaybackStateCompat.STATE_PAUSED,
-                posMs,
+                currentPositionMs,
                 isPlaying ? 1.0f : 0.0f
             )
             .build();
         mediaSession.setPlaybackState(state);
-    }
-
-    private void updateSessionAndNotification() {
-        updateMediaSessionPosition();
 
         MediaMetadataCompat.Builder metaBuilder = new MediaMetadataCompat.Builder()
             .putString(MediaMetadataCompat.METADATA_KEY_TITLE, currentTitle)
             .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, currentArtist)
             .putString(MediaMetadataCompat.METADATA_KEY_ALBUM, "Soundtrack");
 
-        if (nativeModeActive && exoPlayer != null) {
-            long durMs = exoPlayer.getDuration();
-            if (durMs > 0 && durMs != C.TIME_UNSET) {
-                metaBuilder.putLong(MediaMetadataCompat.METADATA_KEY_DURATION, durMs);
-            }
+        if (currentDurationMs > 0L) {
+            metaBuilder.putLong(MediaMetadataCompat.METADATA_KEY_DURATION, currentDurationMs);
         }
 
-        if (currentArtwork != null) {
-            metaBuilder.putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, currentArtwork);
+        // Explicitly pass null bitmap when cleared so Android doesn't cache the previous track's art
+        metaBuilder.putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, currentArtwork);
+        metaBuilder.putBitmap(MediaMetadataCompat.METADATA_KEY_ART, currentArtwork);
+        metaBuilder.putBitmap(MediaMetadataCompat.METADATA_KEY_DISPLAY_ICON, currentArtwork);
+        if (!currentCoverUrl.isEmpty()) {
+            metaBuilder.putString(MediaMetadataCompat.METADATA_KEY_ALBUM_ART_URI, currentCoverUrl);
+            metaBuilder.putString(MediaMetadataCompat.METADATA_KEY_ART_URI, currentCoverUrl);
         }
+
         mediaSession.setMetadata(metaBuilder.build());
 
         Notification notification = buildNotification();
@@ -986,6 +432,43 @@ public class MediaPlaybackService extends Service {
         }
     }
 
+    private void requestAudioFocus() {
+        if (audioManager == null) return;
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                if (audioFocusRequest == null) {
+                    AudioAttributes attrs = new AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                        .build();
+                    audioFocusRequest = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                        .setAudioAttributes(attrs)
+                        .setOnAudioFocusChangeListener(audioFocusListener)
+                        .setWillPauseWhenDucked(false)
+                        .build();
+                }
+                audioManager.requestAudioFocus(audioFocusRequest);
+            } else {
+                audioManager.requestAudioFocus(
+                    audioFocusListener,
+                    AudioManager.STREAM_MUSIC,
+                    AudioManager.AUDIOFOCUS_GAIN
+                );
+            }
+        } catch (Exception ignored) {}
+    }
+
+    private void releaseAudioFocus() {
+        if (audioManager == null) return;
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && audioFocusRequest != null) {
+                audioManager.abandonAudioFocusRequest(audioFocusRequest);
+            } else {
+                audioManager.abandonAudioFocus(audioFocusListener);
+            }
+        } catch (Exception ignored) {}
+    }
+
     private void acquireLocks() {
         try {
             if (wakeLock != null && !wakeLock.isHeld()) {
@@ -1011,16 +494,10 @@ public class MediaPlaybackService extends Service {
     @Override
     public void onDestroy() {
         activePlayback = false;
-        nativeModeActive = false;
-        cancelFadeOut();
-        mainHandler.removeCallbacks(progressTicker);
+        currentlyPlaying = false;
+        releaseAudioFocus();
         releaseLocks();
-        if (exoPlayer != null) {
-            exoPlayer.release();
-            exoPlayer = null;
-        }
         artworkExecutor.shutdownNow();
-        streamExecutor.shutdownNow();
         if (mediaSession != null) {
             mediaSession.setActive(false);
             mediaSession.release();

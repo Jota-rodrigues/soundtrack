@@ -11,15 +11,20 @@ import android.webkit.JavascriptInterface;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import androidx.activity.EdgeToEdge;
+import androidx.activity.OnBackPressedCallback;
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
+import androidx.webkit.WebViewCompat;
+import androidx.webkit.WebViewFeature;
 import com.getcapacitor.BridgeActivity;
+import java.util.Collections;
 import org.json.JSONObject;
 
 public class MainActivity extends BridgeActivity {
 
     private volatile boolean hasTrackLoaded = false;
     private volatile boolean isCurrentlyPlaying = false;
+    private volatile boolean canGoBackInApp = false;
 
     private static final String BACKGROUND_VISIBILITY_SHIM =
         "(function(){" +
@@ -28,7 +33,11 @@ public class MainActivity extends BridgeActivity {
         "try{" +
         "Object.defineProperty(document,'hidden',{get:function(){return false;},configurable:true});" +
         "Object.defineProperty(document,'visibilityState',{get:function(){return 'visible';},configurable:true});" +
+        "Object.defineProperty(document,'webkitHidden',{get:function(){return false;},configurable:true});" +
+        "Object.defineProperty(document,'webkitVisibilityState',{get:function(){return 'visible';},configurable:true});" +
         "document.addEventListener('visibilitychange',function(e){e.stopImmediatePropagation();},true);" +
+        "document.addEventListener('webkitvisibilitychange',function(e){e.stopImmediatePropagation();},true);" +
+        "document.addEventListener('pagehide',function(e){e.stopImmediatePropagation();},true);" +
         "}catch(err){}" +
         "})();";
 
@@ -43,32 +52,41 @@ public class MainActivity extends BridgeActivity {
 
         requestNotificationPermissionIfNeeded();
         configureWebViewForBackgroundAudio();
+        setupBackButtonHandling();
 
         MediaPlaybackService.setCommandDispatcher((command) -> {
             runOnUiThread(() -> {
                 if (getBridge() != null && getBridge().getWebView() != null) {
                     WebView wv = getBridge().getWebView();
+                    String safeCmd = command.replace("'", "");
                     String js =
                         "window.dispatchEvent(new CustomEvent('st-native-media-command',{detail:'" +
-                        command.replace("'", "") +
+                        safeCmd +
                         "'}));";
                     wv.evaluateJavascript(js, null);
                 }
             });
         });
+    }
 
-        MediaPlaybackService.setNativeStateListener((stateJson) -> {
-            runOnUiThread(() -> {
-                if (getBridge() != null && getBridge().getWebView() != null) {
-                    WebView wv = getBridge().getWebView();
-                    String js =
-                        "window.dispatchEvent(new CustomEvent('st-native-player-state',{detail:" +
-                        stateJson +
-                        "}));";
-                    wv.evaluateJavascript(js, null);
+    private void setupBackButtonHandling() {
+        getOnBackPressedDispatcher().addCallback(
+            this,
+            new OnBackPressedCallback(true) {
+                @Override
+                public void handleOnBackPressed() {
+                    if (canGoBackInApp && getBridge() != null && getBridge().getWebView() != null) {
+                        getBridge().getWebView().evaluateJavascript(
+                            "window.dispatchEvent(new CustomEvent('st-android-back'));",
+                            null
+                        );
+                    } else {
+                        // Move app to background instead of destroying activity & killing audio
+                        moveTaskToBack(true);
+                    }
                 }
-            });
-        });
+            }
+        );
     }
 
     private void requestNotificationPermissionIfNeeded() {
@@ -98,8 +116,19 @@ public class MainActivity extends BridgeActivity {
         settings.setDatabaseEnabled(true);
         settings.setJavaScriptEnabled(true);
 
+        // Inject visibility shim into ALL frames INCLUDING cross-origin YouTube iframes before scripts load!
+        try {
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+                WebViewCompat.addDocumentStartJavaScript(
+                    webView,
+                    BACKGROUND_VISIBILITY_SHIM,
+                    Collections.singleton("*")
+                );
+            }
+        } catch (Exception ignored) {}
+
         webView.addJavascriptInterface(new SoundtrackJsBridge(), "SoundtrackAndroidNative");
-        webView.postDelayed(() -> webView.evaluateJavascript(BACKGROUND_VISIBILITY_SHIM, null), 1200);
+        webView.postDelayed(() -> webView.evaluateJavascript(BACKGROUND_VISIBILITY_SHIM, null), 1000);
     }
 
     @Override
@@ -143,7 +172,6 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onDestroy() {
         MediaPlaybackService.setCommandDispatcher(null);
-        MediaPlaybackService.setNativeStateListener(null);
         super.onDestroy();
     }
 
@@ -159,7 +187,13 @@ public class MainActivity extends BridgeActivity {
 
         @JavascriptInterface
         public boolean hasNativeAudio() {
-            return true;
+            // Playback uses the full YouTube IFrame inside BackgroundWebView (avoids YouTube's 1MB 403 cap)
+            return false;
+        }
+
+        @JavascriptInterface
+        public void setCanGoBack(boolean canGoBack) {
+            canGoBackInApp = canGoBack;
         }
 
         @JavascriptInterface
@@ -175,75 +209,6 @@ public class MainActivity extends BridgeActivity {
         }
 
         @JavascriptInterface
-        public void nativeLoadTrack(
-            String youtubeId,
-            String title,
-            String artist,
-            String coverUrl,
-            double startSeconds,
-            boolean autoplay,
-            int volume,
-            boolean isMuted
-        ) {
-            hasTrackLoaded = youtubeId != null && !youtubeId.isEmpty();
-            isCurrentlyPlaying = autoplay;
-
-            Intent i = new Intent(MainActivity.this, MediaPlaybackService.class);
-            i.setAction(MediaPlaybackService.ACTION_NATIVE_LOAD);
-            i.putExtra(MediaPlaybackService.EXTRA_YOUTUBE_ID, youtubeId);
-            i.putExtra(MediaPlaybackService.EXTRA_TITLE, title);
-            i.putExtra(MediaPlaybackService.EXTRA_ARTIST, artist);
-            i.putExtra(MediaPlaybackService.EXTRA_COVER_URL, coverUrl);
-            i.putExtra(MediaPlaybackService.EXTRA_START_SECONDS, startSeconds);
-            i.putExtra(MediaPlaybackService.EXTRA_AUTOPLAY, autoplay);
-            i.putExtra(MediaPlaybackService.EXTRA_VOLUME, volume);
-            i.putExtra(MediaPlaybackService.EXTRA_MUTED, isMuted);
-            startServiceCompat(i);
-        }
-
-        @JavascriptInterface
-        public void nativePlay() {
-            isCurrentlyPlaying = true;
-            Intent i = new Intent(MainActivity.this, MediaPlaybackService.class);
-            i.setAction(MediaPlaybackService.ACTION_NATIVE_PLAY);
-            startServiceCompat(i);
-        }
-
-        @JavascriptInterface
-        public void nativePause(boolean fadeOut) {
-            isCurrentlyPlaying = false;
-            Intent i = new Intent(MainActivity.this, MediaPlaybackService.class);
-            i.setAction(MediaPlaybackService.ACTION_NATIVE_PAUSE);
-            i.putExtra(MediaPlaybackService.EXTRA_FADE_OUT, fadeOut);
-            startServiceCompat(i);
-        }
-
-        @JavascriptInterface
-        public void nativeSeekTo(double seconds) {
-            Intent i = new Intent(MainActivity.this, MediaPlaybackService.class);
-            i.setAction(MediaPlaybackService.ACTION_NATIVE_SEEK);
-            i.putExtra(MediaPlaybackService.EXTRA_SEEK_SECONDS, seconds);
-            startServiceCompat(i);
-        }
-
-        @JavascriptInterface
-        public void nativeSetVolume(int volume, boolean isMuted) {
-            Intent i = new Intent(MainActivity.this, MediaPlaybackService.class);
-            i.setAction(MediaPlaybackService.ACTION_NATIVE_VOLUME);
-            i.putExtra(MediaPlaybackService.EXTRA_VOLUME, volume);
-            i.putExtra(MediaPlaybackService.EXTRA_MUTED, isMuted);
-            startServiceCompat(i);
-        }
-
-        @JavascriptInterface
-        public void nativeStopAudio() {
-            isCurrentlyPlaying = false;
-            Intent i = new Intent(MainActivity.this, MediaPlaybackService.class);
-            i.setAction(MediaPlaybackService.ACTION_NATIVE_STOP_AUDIO);
-            startService(i);
-        }
-
-        @JavascriptInterface
         public void syncPlaybackState(String stateJson) {
             try {
                 JSONObject obj = new JSONObject(stateJson);
@@ -252,9 +217,12 @@ public class MainActivity extends BridgeActivity {
                 String title = obj.optString("title", "Soundtrack");
                 String artist = obj.optString("artist", "");
                 String coverUrl = obj.optString("coverUrl", "");
+                long positionMs = obj.has("positionMs") ? obj.optLong("positionMs", -1L) : -1L;
+                long durationMs = obj.has("durationMs") ? obj.optLong("durationMs", 0L) : 0L;
 
                 hasTrackLoaded = hasTrack;
                 isCurrentlyPlaying = playing;
+                MediaPlaybackService.setPlayingHint(hasTrack, playing);
 
                 runOnUiThread(() -> {
                     if (getBridge() != null && getBridge().getWebView() != null) {
@@ -272,12 +240,9 @@ public class MainActivity extends BridgeActivity {
                 serviceIntent.putExtra(MediaPlaybackService.EXTRA_ARTIST, artist);
                 serviceIntent.putExtra(MediaPlaybackService.EXTRA_COVER_URL, coverUrl);
                 serviceIntent.putExtra(MediaPlaybackService.EXTRA_IS_PLAYING, playing);
-
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    ContextCompat.startForegroundService(MainActivity.this, serviceIntent);
-                } else {
-                    startService(serviceIntent);
-                }
+                serviceIntent.putExtra(MediaPlaybackService.EXTRA_POSITION_MS, positionMs);
+                serviceIntent.putExtra(MediaPlaybackService.EXTRA_DURATION_MS, durationMs);
+                startServiceCompat(serviceIntent);
             } catch (Exception ignored) {}
         }
 
