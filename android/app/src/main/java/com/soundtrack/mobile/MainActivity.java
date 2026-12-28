@@ -101,15 +101,29 @@ public class MainActivity extends BridgeActivity {
         keepWebViewAudioAlive();
     }
 
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (!hasFocus) {
+            keepWebViewAudioAlive();
+        }
+    }
+
     private void keepWebViewAudioAlive() {
         if (!hasTrackLoaded && !isCurrentlyPlaying && !MediaPlaybackService.isPlaybackActive()) {
             return;
         }
         if (getBridge() != null && getBridge().getWebView() != null) {
-            WebView webView = getBridge().getWebView();
+            final WebView webView = getBridge().getWebView();
             webView.onResume();
             webView.resumeTimers();
             webView.evaluateJavascript(BACKGROUND_VISIBILITY_SHIM, null);
+            webView.postDelayed(() -> {
+                if (hasTrackLoaded || isCurrentlyPlaying || MediaPlaybackService.isPlaybackActive()) {
+                    webView.onResume();
+                    webView.resumeTimers();
+                }
+            }, 180);
         }
     }
 

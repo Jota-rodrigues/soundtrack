@@ -303,6 +303,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   // Smooth fade-out on pause (0.4s) & micro fade-in on resume (0.18s)
   const volumeFadeRafRef = useRef<number | null>(null);
   const isFadingOutRef = useRef<boolean>(false);
+  // Tracks whether a pause was explicitly requested by the user/remote vs Android background auto-pause
+  const intentionalPauseRef = useRef<boolean>(false);
 
   const isRemoteControlling = useMemo(() => {
     if (!audioOutputDeviceId || !localDeviceId) return false;
@@ -539,6 +541,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       const startVol = isMutedRef.current ? 0 : volumeRef.current;
 
       if (!player || !ready || startVol <= 0) {
+        intentionalPauseRef.current = true;
         try {
           player?.pauseVideo();
         } catch {
@@ -570,6 +573,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         } else {
           volumeFadeRafRef.current = null;
           isFadingOutRef.current = false;
+          intentionalPauseRef.current = true;
           try {
             player.pauseVideo();
             // Restore configured volume right after pausing so future plays are never silent
@@ -1201,6 +1205,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
             if (e.data === YTState.PLAYING) {
               // Ignore PLAYING events fired while smoothly fading out to pause
               if (isFadingOutRef.current) return;
+              intentionalPauseRef.current = false;
               setIsPlaying(true);
               setIsBuffering(false);
               const d = e.target.getDuration?.() ?? 0;
@@ -1222,12 +1227,29 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
             } else if (e.data === YTState.BUFFERING) {
               if (!isFadingOutRef.current) setIsBuffering(true);
             } else if (e.data === YTState.PAUSED) {
+              // On Android APK, YouTube's iframe pauses when the app goes to background.
+              // If the user did not intentionally pause, immediately resume playback!
+              if (
+                typeof window !== "undefined" &&
+                Boolean(window.SoundtrackAndroidNative) &&
+                !intentionalPauseRef.current &&
+                isPlayingRef.current &&
+                !isRemoteControllingRef.current
+              ) {
+                try {
+                  e.target.playVideo();
+                } catch {
+                  // ignore
+                }
+                return;
+              }
               setIsPlaying(false);
               setIsBuffering(false);
               savePlaybackSnapshot();
             } else if (e.data === YTState.CUED) {
               setIsBuffering(false);
             } else if (e.data === YTState.ENDED) {
+              intentionalPauseRef.current = true;
               setIsPlaying(false);
               setIsBuffering(false);
               window.dispatchEvent(new CustomEvent("st-track-ended"));
@@ -1367,6 +1389,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       }
 
       setIsBuffering(true);
+      intentionalPauseRef.current = false;
       if (playerRef.current && playerReadyRef.current) {
         try {
           playerRef.current.setVolume(isMutedRef.current ? 0 : volumeRef.current);
@@ -1624,6 +1647,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
     if (isPlaying) {
       const pausedAt = playerRef.current.getCurrentTime?.() ?? currentTimeRef.current;
+      intentionalPauseRef.current = true;
       setIsPlaying(false);
       setIsBuffering(false);
       savePlaybackSnapshot();
@@ -1632,6 +1656,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       fadeOutAndPause();
     } else {
       cancelVolumeFade();
+      intentionalPauseRef.current = false;
       try {
         setIsBuffering(true);
         if (resumeSeekSecRef.current > 0) {
@@ -1924,6 +1949,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
       // Immediately silence local player so there is zero audio overlap/echo
       cancelVolumeFade();
+      intentionalPauseRef.current = true;
       try {
         playerRef.current?.pauseVideo();
       } catch {
@@ -2595,6 +2621,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       // REMOTE CONTROL MODE: Another device owns audio output — silence local YT player & mirror UI state only
       if (!shouldPlayLocally) {
         cancelVolumeFade();
+        intentionalPauseRef.current = true;
         try {
           playerRef.current?.pauseVideo();
         } catch {
@@ -2704,6 +2731,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           loadAndPlayVideo(incomingTrack.youtubeId, Math.floor(targetSec));
         }
       } else if (!payload.isPlaying && isPlayingRef.current) {
+        intentionalPauseRef.current = true;
         setIsPlaying(false);
         setIsBuffering(false);
         setCurrentTime(targetSec);
