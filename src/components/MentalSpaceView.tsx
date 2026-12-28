@@ -9,6 +9,7 @@ const STORAGE_KEY = "st_mental_space_v1";
 const COMPLETED_WAVE_1_KEY = "st_mental_space_wave1_done";
 const COMPLETED_WAVE_2_KEY = "st_mental_space_wave2_done";
 const COMPLETED_WAVE_3_KEY = "st_mental_space_wave3_done";
+const COMPLETED_WAVE_4_KEY = "st_mental_space_wave4_done";
 const COMPLETED_WAVE_1_IDS = new Set([
   "branching-playlists-1",
   "shuffle-play-playlist-1",
@@ -16,17 +17,56 @@ const COMPLETED_WAVE_1_IDS = new Set([
 ]);
 const COMPLETED_WAVE_2_IDS = new Set(["desktop-app-1"]);
 const COMPLETED_WAVE_3_IDS = new Set(["mobile-app-1"]);
+const COMPLETED_WAVE_4_IDS = new Set([
+  "soundtrack-connect-1",
+  "fade-out-pause-1",
+  "fix-broken-tracks-1",
+  "fill-missing-lyrics-1",
+  "custom-red-cursor-1",
+]);
 
 const DEFAULT_NOTES: MentalNoteItem[] = [
   {
     id: "soundtrack-connect-1",
     title: "Trocar Dispositivo (Soundtrack Connect)",
-    tag: "Próxima Feature",
+    tag: "Concluído",
     description:
-      'Inspirada no menu "Connect" do Spotify, listando os dispositivos ativos com o Soundtrack aberto (como Desktop e Galaxy A03 Core). Quando ambos os aparelhos estiverem abertos, permite escolher em qual dispositivo o áudio da faixa deve sair (Desktop ou Mobile) e controlar toda a reprodução remotamente pelo outro aparelho.',
+      'Menu interativo "Soundtrack Connect" na barra do player (Desktop) e no mini-player/palco (Mobile), listando dispositivos ativos em tempo real (Desktop, Galaxy A03 Core, Web). Garante saída de áudio exclusiva em um único dispositivo (sem eco) e transforma automaticamente os demais aparelhos em controle remoto ao vivo (troca de faixa, play/pause, minutagem, fila, volume e letras sincronizadas).',
     example:
-      'Exemplo prático: Ouvindo no fone pelo Galaxy A03 Core e chegando no PC — basta tocar no ícone de Dispositivos e transferir a saída de áudio para o Desktop instantaneamente, continuando a usar o celular na cama/sofá como controle remoto (play/pause, fila, busca e minutagem).',
-    createdAt: "2026-12-27",
+      'Exemplo prático: Ouvindo no fone pelo Galaxy A03 Core e chegando no PC — basta tocar no ícone de Dispositivos e transferir a saída de áudio para o Desktop instantaneamente, continuando a usar o celular como controle remoto.',
+    createdAt: "2026-12-28",
+  },
+  {
+    id: "fade-out-pause-1",
+    title: "Fade-out suave ao pausar (0,4s)",
+    tag: "Concluído",
+    description:
+      "Ao pausar a reprodução (localmente ou via controle remoto), o áudio aplica um fade-out suave de 0,4s com curva exponencial até volume 0 antes de efetivar a pausa, e ao retomar com Play aplica micro fade-in suave de 0,18s restaurando o volume original.",
+    createdAt: "2026-12-28",
+  },
+  {
+    id: "fix-broken-tracks-1",
+    title: "Corrigir faixas com áudio/duração incorretos",
+    tag: "Concluído",
+    description:
+      "Auditoria completa das 171 faixas do catálogo contra YouTube (duração real, shorts, restrição de idade e embed). Corrigidas: Pingentão (28s -> 129s), Gravidade Luar (canal oficial 128s), DEVORANDO ESSAS PIRANH4S (8s -> 270s), FARM DE AURA INFINITA ATUALIZADO 2026 (31s -> 167s), 夜に駆ける (embed liberado 259s) e ASTA (versão oficial 7 Minutoz 170s).",
+    createdAt: "2026-12-28",
+  },
+  {
+    id: "fill-missing-lyrics-1",
+    title: "Colocar letras nas músicas sem letra",
+    tag: "Concluído",
+    description:
+      "Varredura em lote nas músicas sem letra do catálogo integrando LRCLib (letras sincronizadas .lrc) e Letras.mus.br, populando o cache de letras no banco unificado Supabase PostgreSQL.",
+    createdAt: "2026-12-28",
+  },
+  {
+    id: "custom-red-cursor-1",
+    title: "Cursor customizado (+30% e tons de vermelho)",
+    tag: "Concluído",
+    description:
+      "Bola do cursor aumentada em +30% (19px padrão / 39px em elementos interativos) com animação fluida em tons de vermelho chroma (carmesim, rubi, escarlate e rosa-neon), feedback de clique e ponto central rubi.",
+    createdAt: "2026-12-28",
   },
   {
     id: "mobile-app-1",
@@ -86,16 +126,27 @@ export function MentalSpaceView() {
       const wave1Migrated = localStorage.getItem(COMPLETED_WAVE_1_KEY) === "1";
       const wave2Migrated = localStorage.getItem(COMPLETED_WAVE_2_KEY) === "1";
       const wave3Migrated = localStorage.getItem(COMPLETED_WAVE_3_KEY) === "1";
+      const wave4Migrated = localStorage.getItem(COMPLETED_WAVE_4_KEY) === "1";
       if (raw) {
         const parsed = JSON.parse(raw) as MentalNoteItem[];
         if (Array.isArray(parsed) && parsed.length > 0) {
+          const hasCustomFadeOut = parsed.some(
+            (n) => n.id !== "fade-out-pause-1" && /fade-?out/i.test(n.title)
+          );
           const savedIds = new Set(parsed.map((n) => n.id));
-          const missingDefaults = DEFAULT_NOTES.filter((d) => !savedIds.has(d.id));
+          const missingDefaults = DEFAULT_NOTES.filter(
+            (d) =>
+              !savedIds.has(d.id) &&
+              !(d.id === "fade-out-pause-1" && hasCustomFadeOut)
+          );
           const merged = [...missingDefaults, ...parsed].map((n) => {
+            const isWave4CustomFade = !wave4Migrated && /fade-?out/i.test(n.title);
             const shouldMarkDone =
               (!wave1Migrated && COMPLETED_WAVE_1_IDS.has(n.id)) ||
               (!wave2Migrated && COMPLETED_WAVE_2_IDS.has(n.id)) ||
-              (!wave3Migrated && COMPLETED_WAVE_3_IDS.has(n.id));
+              (!wave3Migrated && COMPLETED_WAVE_3_IDS.has(n.id)) ||
+              (!wave4Migrated && COMPLETED_WAVE_4_IDS.has(n.id)) ||
+              isWave4CustomFade;
             if (shouldMarkDone) {
               const latestDef = DEFAULT_NOTES.find((d) => d.id === n.id);
               return {
@@ -118,6 +169,9 @@ export function MentalSpaceView() {
       }
       if (!wave3Migrated) {
         localStorage.setItem(COMPLETED_WAVE_3_KEY, "1");
+      }
+      if (!wave4Migrated) {
+        localStorage.setItem(COMPLETED_WAVE_4_KEY, "1");
       }
     } catch {
       // ignore storage error

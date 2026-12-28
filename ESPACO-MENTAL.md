@@ -38,13 +38,31 @@ Espaço vivo para registrar pendências de arquitetura, ideias de produto e pró
   - **Live Connection (Desktop ↔ Mobile):** Sincronização em tempo real via **Supabase Realtime (Broadcast + Presence)** + sessão persistida em nuvem (`PlaybackSession`), espelhando instantaneamente faixa atual, fila, play/pause, minutagem compensada e continuidade ao reabrir o app.
   - **UI Mobile Touch-First & APK Android:** Barra inferior completa com aba de Biblioteca, mini-player flutuante de toque, palco em tela cheia (Capa/Vinil, Videoclipe, Letra Sincronizada e Split vertical) e empacotamento Android (`.apk`) via Capacitor + `MediaPlaybackService` nativo em segundo plano com controles na barra de notificação e tela de bloqueio.
 
+### 6. Trocar Dispositivo (Soundtrack Connect)
+- **Status:** `Concluído` · **Prioridade:** `Alta`
+- **Solução entregue:**
+  - Menu **Soundtrack Connect** (`DeviceConnectMenu.tsx`) integrado à barra do player (Desktop) e ao mini-player/palco (Mobile), listando dispositivos ativos em tempo real (ex.: **Desktop** e **Galaxy A03 Core**).
+  - **Exclusividade de saída de áudio (sem eco):** Apenas o dispositivo escolhido reproduz o áudio no player YouTube; os demais aparelhos entram automaticamente em modo **Controle Remoto em tempo real** (troca de faixa, play/pause, scrubber de minutagem, fila, volume/mudo e letras sincronizadas fluindo via relógio sincronizado).
+  - Fallback automático quando o aparelho ativo se desconecta.
+
+### 7. Fade-out suave ao pausar (0,4s)
+- **Status:** `Concluído` · **Prioridade:** `Média`
+- Ao pausar uma faixa (localmente ou via controle remoto), o volume reduz gradualmente até 0 em **0,4s** com curva exponencial suave antes de efetivar a pausa, e ao retomar com Play realiza micro fade-in (0,18s) restaurando o volume configurado.
+
+### 8. Corrigir faixas com áudio ou duração incorretos
+- **Status:** `Concluído` · **Prioridade:** `Alta`
+- Auditoria completa do catálogo (171 faixas) com correção de vídeos curtos/shorts, indisponíveis ou bloqueados para embed: **Pingentão** (`28s → 129s`), **Gravidade Luar** (canal oficial `128s`), **DEVORANDO ESSAS PIRANH4S** (`8s → 270s`), **FARM DE AURA INFINITA ATUALIZADO 2026** (`31s → 167s`), **夜に駆ける** (embed liberado `259s`) e **ASTA** (versão oficial 7 Minutoz `170s`).
+
+### 9. Preencher letras faltantes no catálogo
+- **Status:** `Concluído` · **Prioridade:** `Média`
+- Preenchimento em lote das letras faltantes no banco unificado (Supabase PostgreSQL) via **LRCLib** (letras sincronizadas `.lrc`) e **Letras.mus.br**.
+
+### 10. Cursor customizado do Soundtrack (+30% e tons de vermelho)
+- **Status:** `Concluído` · **Prioridade:** `Baixa`
+- Cursor customizado aumentado em **+30%** (`19px` padrão / `39px` em hover), com animação chroma contínua em tons de vermelho (carmesim, rubi, escarlate e rosa-neon), ponto central rubi e feedback de clique.
+
 ---
 
 ## 📌 Próximas Pendências
 
-### 6. Trocar Dispositivo (Soundtrack Connect)
-- **Status:** `Próxima Feature` · **Prioridade:** `Alta`
-- **Conceito:** Inspirada no menu **"Connect"** do Spotify, listando em tempo real os dispositivos ativos na conta/sessão (ex.: **Desktop** e **Galaxy A03 Core**).
-- **Comportamento esperado:**
-  - Quando ambos os dispositivos estiverem com o Soundtrack aberto simultaneamente, permitir ao usuário escolher **em qual dispositivo o áudio deve sair** (tocando exclusivamente no Desktop ou exclusivamente no Mobile, sem eco entre os dois).
-  - Transformar automaticamente o outro aparelho em um **controle remoto em tempo real** (trocar faixa, play/pause, scrubber de minutagem, fila, volume e letras sincronizadas acompanhando o dispositivo ativo).
+*(Todas as features e ideias desta onda foram concluídas! Adicione novas ideias aqui ou diretamente no Espaço Mental dentro do app.)*
