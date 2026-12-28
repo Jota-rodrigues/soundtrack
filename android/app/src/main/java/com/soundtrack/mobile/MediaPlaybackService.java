@@ -609,7 +609,7 @@ public class MediaPlaybackService extends Service {
         );
         if (androidRes != null) return androidRes;
 
-        return queryInnerTube(
+        CachedStream iosRes = queryInnerTube(
             youtubeId,
             "IOS",
             "20.10.4",
@@ -617,6 +617,116 @@ public class MediaPlaybackService extends Service {
             0,
             "iPhone16,2"
         );
+        if (iosRes != null) return iosRes;
+
+        CachedStream pipedRes = queryPiped(youtubeId);
+        if (pipedRes != null) return pipedRes;
+
+        return queryInvidious(youtubeId);
+    }
+
+    @Nullable
+    private CachedStream queryPiped(String youtubeId) {
+        String[] hosts = {
+            "https://pipedapi.kavin.rocks",
+            "https://api.piped.private.coffee"
+        };
+        for (String host : hosts) {
+            HttpURLConnection conn = null;
+            try {
+                URL url = new URL(host + "/streams/" + youtubeId);
+                conn = (HttpURLConnection) url.openConnection();
+                conn.setRequestMethod("GET");
+                conn.setConnectTimeout(6000);
+                conn.setReadTimeout(6000);
+                conn.setRequestProperty("User-Agent", "Soundtrack/1.0");
+                if (conn.getResponseCode() < 200 || conn.getResponseCode() >= 300) continue;
+
+                StringBuilder sb = new StringBuilder();
+                try (BufferedReader reader = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
+                    String line;
+                    while ((line = reader.readLine()) != null) sb.append(line);
+                }
+                JSONObject resp = new JSONObject(sb.toString());
+                JSONArray audioStreams = resp.optJSONArray("audioStreams");
+                if (audioStreams == null) continue;
+
+                String bestUrl = null;
+                int bestScore = -1;
+                for (int i = 0; i < audioStreams.length(); i++) {
+                    JSONObject fmt = audioStreams.optJSONObject(i);
+                    if (fmt == null) continue;
+                    String streamUrl = fmt.optString("url", "");
+                    String mime = fmt.optString("mimeType", "");
+                    if (streamUrl.isEmpty()) continue;
+                    int bitrate = fmt.optInt("bitrate", 0);
+                    int score = (bitrate / 1000) + (mime.contains("audio/mp4") ? 5000 : 1000);
+                    if (score > bestScore) {
+                        bestScore = score;
+                        bestUrl = streamUrl;
+                    }
+                }
+                if (bestUrl != null) {
+                    return new CachedStream(bestUrl, "Soundtrack/1.0", 25L * 60L * 1000L);
+                }
+            } catch (Exception ignored) {
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
+        }
+        return null;
+    }
+
+    @Nullable
+    private CachedStream queryInvidious(String youtubeId) {
+        String[] hosts = {
+            "https://inv.nadeko.net",
+            "https://yewtu.be"
+        };
+        for (String host : hosts) {
+            HttpURLConnection conn = null;
+            try {
+                URL url = new URL(host + "/api/v1/videos/" + youtubeId);
+                conn = (HttpURLConnection) url.openConnection();
+                conn.setRequestMethod("GET");
+                conn.setConnectTimeout(6000);
+                conn.setReadTimeout(6000);
+                conn.setRequestProperty("User-Agent", "Soundtrack/1.0");
+                if (conn.getResponseCode() < 200 || conn.getResponseCode() >= 300) continue;
+
+                StringBuilder sb = new StringBuilder();
+                try (BufferedReader reader = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
+                    String line;
+                    while ((line = reader.readLine()) != null) sb.append(line);
+                }
+                JSONObject resp = new JSONObject(sb.toString());
+                JSONArray formats = resp.optJSONArray("adaptiveFormats");
+                if (formats == null) continue;
+
+                String bestUrl = null;
+                int bestScore = -1;
+                for (int i = 0; i < formats.length(); i++) {
+                    JSONObject fmt = formats.optJSONObject(i);
+                    if (fmt == null) continue;
+                    String streamUrl = fmt.optString("url", "");
+                    String type = fmt.optString("type", "");
+                    if (streamUrl.isEmpty() || !type.startsWith("audio/")) continue;
+                    int bitrate = fmt.optInt("bitrate", 0);
+                    int score = (bitrate / 1000) + (type.contains("audio/mp4") ? 5000 : 1000);
+                    if (score > bestScore) {
+                        bestScore = score;
+                        bestUrl = streamUrl;
+                    }
+                }
+                if (bestUrl != null) {
+                    return new CachedStream(bestUrl, "Soundtrack/1.0", 25L * 60L * 1000L);
+                }
+            } catch (Exception ignored) {
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
+        }
+        return null;
     }
 
     @Nullable

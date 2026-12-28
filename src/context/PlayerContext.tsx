@@ -1451,36 +1451,20 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       } else if (detail.state === "error") {
         setIsBuffering(false);
         setIsPlaying(false);
-        // Attempt server-side YouTube fallback if ExoPlayer could not resolve stream
-        if (activeTrack && !fallbackAttemptedRef.current.has(activeTrack.id)) {
-          fallbackAttemptedRef.current.add(activeTrack.id);
-          fetch(`/api/tracks/${activeTrack.id}/fallback`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ failedYoutubeId: activeTrack.youtubeId }),
-          })
-            .then((r) => (r.ok ? r.json() : null))
-            .then((data) => {
-              const replacement = data?.track as TrackItem | undefined;
-              if (replacement && isValidYouTubeId(replacement.youtubeId)) {
-                setCurrentTrack(replacement);
-                setTracks((prev) =>
-                  prev.map((t) => (t.id === activeTrack.id ? replacement : t))
-                );
-                nativeLoadedYoutubeIdRef.current = replacement.youtubeId;
-                window.SoundtrackAndroidNative?.nativeLoadTrack?.(
-                  replacement.youtubeId,
-                  replacement.title,
-                  replacement.artist,
-                  replacement.coverUrl,
-                  0,
-                  true,
-                  volumeRef.current,
-                  isMutedRef.current
-                );
-              }
-            })
-            .catch(() => {});
+        // Fallback to YouTube IFrame immediately so the track always plays even if native stream is blocked
+        if (activeTrack && isValidYouTubeId(activeTrack.youtubeId) && playerRef.current && playerReadyRef.current) {
+          try {
+            useNativeAudioRef.current = false;
+            loadedVideoIdRef.current = activeTrack.youtubeId;
+            playerRef.current.setVolume(isMutedRef.current ? 0 : volumeRef.current);
+            playerRef.current.loadVideoById({
+              videoId: activeTrack.youtubeId,
+              startSeconds: Math.floor(currentTimeRef.current || 0),
+            });
+            playerRef.current.playVideo();
+          } catch {
+            // ignore
+          }
         }
       }
     };
