@@ -21,25 +21,49 @@ function cleanTitleAndArtist(
   rawTitle: string,
   channelName: string
 ): { title: string; artist: string } {
-  const cleaned = rawTitle
+  const cleanChannel = channelName
+    .replace(/ - Topic$/i, "")
+    .replace(/\s*(Oficial|Official|Music|VEVO)\s*$/i, "")
+    .trim();
+
+  const noTags = rawTitle
     .replace(/\(Official\s*(Music\s*)?Video\)/gi, "")
     .replace(/\[Official\s*(Music\s*)?Video\]/gi, "")
     .replace(/\(Videoclipe\s*Oficial\)/gi, "")
     .replace(/\(Clipe\s*Oficial\)/gi, "")
     .replace(/\(AMV\)/gi, "")
-    .replace(/\|.*$/g, "")
     .trim();
+
+  const pipeIdx = noTags.indexOf("|");
+  if (pipeIdx !== -1) {
+    const beforePipe = noTags.slice(0, pipeIdx).trim();
+    const afterPipe = noTags.slice(pipeIdx + 1).trim();
+    if (
+      cleanChannel &&
+      afterPipe &&
+      afterPipe.toLowerCase().includes(cleanChannel.toLowerCase())
+    ) {
+      return {
+        title: beforePipe || rawTitle,
+        artist: afterPipe,
+      };
+    }
+  }
+
+  const cleaned = noTags.replace(/\|.*$/g, "").trim();
 
   if (cleaned.includes(" - ")) {
     const [left, ...rest] = cleaned.split(" - ");
-    if (left.length < 40 && rest.join(" - ").length > 2) {
-      return { artist: left.trim(), title: rest.join(" - ").trim() };
+    const right = rest.join(" - ").trim();
+    const leftLooksLikeTitle = /\(.*\)/.test(left) && !/\(.*\)/.test(right);
+    if (left.length < 40 && right.length > 2 && !leftLooksLikeTitle) {
+      return { artist: left.trim(), title: right };
     }
   }
 
   return {
     title: cleaned || rawTitle,
-    artist: channelName.replace(/ - Topic$/i, "").trim() || "Artista Desconhecido",
+    artist: cleanChannel || "Artista Desconhecido",
   };
 }
 

@@ -1484,6 +1484,51 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
   const lastMediaActionAtRef = useRef(0);
   const isPlayingRef = useRef(isPlaying);
+  const silentAudioRef = useRef<HTMLAudioElement | null>(null);
+
+  // Silent <audio> anchor so Chromium/Electron promotes this frame's MediaSession to Windows SMTC
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof Audio === "undefined") return;
+
+    const sampleRate = 8000;
+    const numSamples = sampleRate;
+    const buffer = new ArrayBuffer(44 + numSamples);
+    const view = new DataView(buffer);
+    const writeStr = (offset: number, str: string) => {
+      for (let i = 0; i < str.length; i++) {
+        view.setUint8(offset + i, str.charCodeAt(i));
+      }
+    };
+    writeStr(0, "RIFF");
+    view.setUint32(4, 36 + numSamples, true);
+    writeStr(8, "WAVE");
+    writeStr(12, "fmt ");
+    view.setUint32(16, 16, true);
+    view.setUint16(20, 1, true);
+    view.setUint16(22, 1, true);
+    view.setUint32(24, sampleRate, true);
+    view.setUint32(28, sampleRate, true);
+    view.setUint16(32, 1, true);
+    view.setUint16(34, 8, true);
+    writeStr(36, "data");
+    view.setUint32(40, numSamples, true);
+    new Uint8Array(buffer, 44).fill(128);
+
+    const blob = new Blob([buffer], { type: "audio/wav" });
+    const url = URL.createObjectURL(blob);
+    const audio = new Audio(url);
+    audio.loop = true;
+    // Non-zero, unmuted volume is required for Chromium to register the MediaSession with OS SMTC
+    audio.volume = 0.01;
+    silentAudioRef.current = audio;
+
+    return () => {
+      audio.pause();
+      audio.src = "";
+      URL.revokeObjectURL(url);
+      silentAudioRef.current = null;
+    };
+  }, []);
 
   // Desktop Electron bridge + OS MediaSession integration
   useEffect(() => {
@@ -1495,6 +1540,17 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       hasTrack: Boolean(currentTrack),
       coverUrl: currentTrack?.coverUrl,
     });
+
+    const silentAudio = silentAudioRef.current;
+    if (silentAudio) {
+      if (currentTrack && isPlaying) {
+        silentAudio.play().catch(() => {
+          // Ignore autoplay restriction before user gesture
+        });
+      } else {
+        silentAudio.pause();
+      }
+    }
   }, [currentTrack, isPlaying]);
 
   useEffect(() => {
@@ -1523,25 +1579,37 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       try {
         ms.playbackState = isPlaying ? "playing" : currentTrack ? "paused" : "none";
         if (currentTrack && typeof MediaMetadata !== "undefined") {
+          let artworkUrl = currentTrack.coverUrl;
+          if (artworkUrl) {
+            try {
+              artworkUrl = new URL(artworkUrl, window.location.origin).href;
+            } catch {
+              // Keep original URL if invalid
+            }
+          }
           ms.metadata = new MediaMetadata({
             title: currentTrack.title,
             artist: currentTrack.artist,
             album: currentTrack.album || "Soundtrack",
-            artwork: currentTrack.coverUrl
+            artwork: artworkUrl
               ? [
                   {
-                    src: currentTrack.coverUrl,
+                    src: artworkUrl,
                     sizes: "512x512",
-                    type: "image/jpeg",
                   },
                 ]
               : [],
           });
+        } else {
+          ms.metadata = null;
         }
         ms.setActionHandler("play", () => {
           if (!isPlayingRef.current && canHandleMediaEvent()) togglePlay();
         });
         ms.setActionHandler("pause", () => {
+          if (isPlayingRef.current && canHandleMediaEvent()) togglePlay();
+        });
+        ms.setActionHandler("stop", () => {
           if (isPlayingRef.current && canHandleMediaEvent()) togglePlay();
         });
         ms.setActionHandler("nexttrack", () => {
@@ -1564,6 +1632,26 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       unsubscribe?.();
     };
   }, [currentTrack, isPlaying, togglePlay, nextTrack, prevTrack, seekTo]);
+
+  useEffect(() => {
+    if (
+      typeof navigator === "undefined" ||
+      !("mediaSession" in navigator) ||
+      typeof navigator.mediaSession.setPositionState !== "function"
+    ) {
+      return;
+    }
+    if (!currentTrack || duration <= 0) return;
+    try {
+      navigator.mediaSession.setPositionState({
+        duration,
+        playbackRate: 1,
+        position: Math.min(duration, Math.max(0, currentTime)),
+      });
+    } catch {
+      // Ignore unsupported position state
+    }
+  }, [currentTrack, duration, currentTime]);
 
   // Global keyboard shortcuts
   useEffect(() => {

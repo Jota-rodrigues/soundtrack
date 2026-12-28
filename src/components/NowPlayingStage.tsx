@@ -15,10 +15,12 @@ import { usePlayer } from "@/context/PlayerContext";
 import { useAmbientColor } from "@/lib/ambient-color";
 import { LyricsView } from "./LyricsView";
 import { TiltCover } from "./TiltCover";
+import { VinylDisc } from "./VinylDisc";
 
 export function NowPlayingStage() {
   const {
     currentTrack,
+    isPlaying,
     isNowPlayingOpen,
     setIsNowPlayingOpen,
     stageMode,
@@ -177,20 +179,42 @@ export function NowPlayingStage() {
                     transition={{ type: "spring", stiffness: 260, damping: 26 }}
                     className="flex flex-col items-center text-center max-w-md w-full"
                   >
-                    <TiltCover
-                      src={currentTrack.coverUrl}
-                      alt={currentTrack.title}
-                      reflection
-                      className="w-64 h-64 sm:w-[330px] sm:h-[330px] rounded-[22px] group"
-                    >
-                      <button
-                        onClick={toggleVideoMode}
-                        className="absolute bottom-3.5 right-3.5 px-3.5 py-1.5 rounded-full bg-black/70 backdrop-blur-xl text-xs font-semibold text-white ring-1 ring-white/15 hover:bg-[#E11D48] hover:ring-[#E11D48] transition-all inline-flex items-center gap-1.5"
+                    <div className="relative flex items-center justify-center">
+                      <motion.div
+                        initial={{ x: 56, opacity: 0 }}
+                        animate={{ x: 0, opacity: 1 }}
+                        exit={{ x: 56, opacity: 0 }}
+                        transition={{
+                          type: "spring",
+                          stiffness: 220,
+                          damping: 24,
+                          delay: 0.05,
+                        }}
+                        className="absolute -left-[38%] sm:-left-[42%] z-0 w-[92%] h-[92%] pointer-events-none select-none"
                       >
-                        <PlaySquare className="w-3.5 h-3.5" />
-                        Videoclipe
-                      </button>
-                    </TiltCover>
+                        <VinylDisc
+                          coverUrl={currentTrack.coverUrl}
+                          isPlaying={isPlaying}
+                        />
+                      </motion.div>
+
+                      <div className="relative z-10">
+                        <TiltCover
+                          src={currentTrack.coverUrl}
+                          alt={currentTrack.title}
+                          reflection
+                          className="w-64 h-64 sm:w-[330px] sm:h-[330px] rounded-[22px] group"
+                        >
+                          <button
+                            onClick={toggleVideoMode}
+                            className="absolute bottom-3.5 right-3.5 px-3.5 py-1.5 rounded-full bg-black/70 backdrop-blur-xl text-xs font-semibold text-white ring-1 ring-white/15 hover:bg-[#E11D48] hover:ring-[#E11D48] transition-all inline-flex items-center gap-1.5"
+                          >
+                            <PlaySquare className="w-3.5 h-3.5" />
+                            Videoclipe
+                          </button>
+                        </TiltCover>
+                      </div>
+                    </div>
 
                     <div
                       onContextMenu={(e) => openTrackContextMenu(e, currentTrack)}

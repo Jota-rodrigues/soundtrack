@@ -90,10 +90,24 @@ body {
   transform-origin: bottom;
 }
 
+@keyframes spin-vinyl {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.animate-vinyl-spin {
+  animation: spin-vinyl 10s linear infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-eq-1,
   .animate-eq-2,
-  .animate-eq-3 {
+  .animate-eq-3,
+  .animate-vinyl-spin {
     animation: none;
   }
 }

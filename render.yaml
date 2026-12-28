@@ -1,0 +1,15 @@
+services:
+  - type: web
+    name: soundtrack-api
+    runtime: node
+    plan: free
+    branch: mobile-backend
+    buildCommand: npm install --include=dev && node scripts/render-build.mjs
+    startCommand: npm run start
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: RENDER
+        value: "true"
+      - key: DATABASE_URL
+        sync: false

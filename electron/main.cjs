@@ -36,6 +36,7 @@ app.commandLine.appendSwitch("disable-renderer-backgrounding");
 if (process.platform === "win32") {
   app.setAppUserModelId("com.soundtrack.desktop");
 }
+app.setName("Soundtrack");
 
 const gotSingleInstanceLock = app.requestSingleInstanceLock();
 if (!gotSingleInstanceLock) {

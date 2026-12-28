@@ -104,14 +104,24 @@ export function LyricsView({
   const [userScrolling, setUserScrolling] = useState(false);
 
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
-  const activeLineRef = useRef<HTMLButtonElement | null>(null);
   const scrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const rafScrollRef = useRef<number | null>(null);
 
   useEffect(() => {
     setSelectedPlainIdx(null);
     setSyncOffset(0);
     setUserScrolling(false);
+    if (scrollContainerRef.current) {
+      scrollContainerRef.current.scrollTo({ top: 0, behavior: "auto" });
+    }
   }, [currentTrack?.id]);
+
+  useEffect(() => {
+    return () => {
+      if (scrollTimerRef.current) clearTimeout(scrollTimerRef.current);
+      if (rafScrollRef.current !== null) cancelAnimationFrame(rafScrollRef.current);
+    };
+  }, []);
 
   const adjustedTime = Math.max(0, currentTime + syncOffset);
 
@@ -153,24 +163,59 @@ export function LyricsView({
   }, [plainFalas, selectedPlainIdx, adjustedTime, duration]);
 
   useEffect(() => {
-    if (userScrolling) return;
+    if (userScrolling || lyricsLoading) return;
     const container = scrollContainerRef.current;
-    const activeEl = activeLineRef.current;
-    if (!container || !activeEl) return;
+    if (!container) return;
 
-    const containerRect = container.getBoundingClientRect();
-    const activeRect = activeEl.getBoundingClientRect();
-    const offsetInsideContainer = activeRect.top - containerRect.top + container.scrollTop;
-    const targetTop = Math.max(
-      0,
-      offsetInsideContainer - container.clientHeight * 0.42 + activeEl.clientHeight / 2
-    );
+    const scrollToActive = (behavior: ScrollBehavior = "smooth") => {
+      const activeEl = container.querySelector<HTMLElement>('[data-lyric-active="true"]');
+      if (!activeEl) return;
 
-    container.scrollTo({
-      top: targetTop,
-      behavior: "smooth",
+      const containerRect = container.getBoundingClientRect();
+      const activeRect = activeEl.getBoundingClientRect();
+      if (containerRect.height <= 0) return;
+
+      const offsetInsideContainer =
+        activeRect.top - containerRect.top + container.scrollTop;
+      const targetTop = Math.max(
+        0,
+        offsetInsideContainer - container.clientHeight * 0.42 + activeRect.height / 2
+      );
+
+      container.scrollTo({
+        top: targetTop,
+        behavior,
+      });
+    };
+
+    if (rafScrollRef.current !== null) {
+      cancelAnimationFrame(rafScrollRef.current);
+    }
+    rafScrollRef.current = requestAnimationFrame(() => {
+      scrollToActive("smooth");
     });
-  }, [activeSyncedIndex, activePlainIndex, userScrolling]);
+
+    const resizeObserver = new ResizeObserver(() => {
+      scrollToActive("auto");
+    });
+    resizeObserver.observe(container);
+
+    return () => {
+      if (rafScrollRef.current !== null) {
+        cancelAnimationFrame(rafScrollRef.current);
+        rafScrollRef.current = null;
+      }
+      resizeObserver.disconnect();
+    };
+  }, [
+    activeSyncedIndex,
+    activePlainIndex,
+    userScrolling,
+    lyricsLoading,
+    syncedLines.length,
+    plainFalas.length,
+    compact,
+  ]);
 
   const handleManualScroll = () => {
     setUserScrolling(true);
@@ -314,7 +359,7 @@ export function LyricsView({
         ref={scrollContainerRef}
         onWheel={handleManualScroll}
         onTouchStart={handleManualScroll}
-        className={`flex-1 min-h-0 overflow-y-auto scroll-smooth ${
+        className={`flex-1 min-h-0 overflow-y-auto ${
           compact ? "px-2 sm:px-4 py-8" : "px-4 sm:px-10 lg:px-16 py-12"
         }`}
         style={{
@@ -337,7 +382,7 @@ export function LyricsView({
               return (
                 <motion.button
                   key={`${i}-${line.time}`}
-                  ref={isActive ? activeLineRef : null}
+                  data-lyric-active={isActive ? "true" : undefined}
                   onClick={() => {
                     setUserScrolling(false);
                     seekTo(Math.max(0, line.time - syncOffset));
@@ -371,7 +416,7 @@ export function LyricsView({
               return (
                 <motion.button
                   key={`fala-${i}`}
-                  ref={isActive ? activeLineRef : null}
+                  data-lyric-active={isActive ? "true" : undefined}
                   onClick={() => {
                     setSelectedPlainIdx(i);
                     setUserScrolling(false);
