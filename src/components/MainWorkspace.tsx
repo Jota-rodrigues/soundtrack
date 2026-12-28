@@ -1082,13 +1082,15 @@ export function MainWorkspace({
       {/* Main Content Scroll */}
       <div className="flex-1 overflow-y-auto px-3.5 sm:px-8 py-4 sm:py-7">
         {activeView.type === "library" ? (
-          <div className="space-y-6 pb-6">
-            <div className="flex items-end justify-between gap-3">
-              <div>
-                <p className="text-[11px] uppercase tracking-[0.14em] font-semibold text-[#FB7185] flex items-center gap-1.5">
-                  <Library className="w-3.5 h-3.5" /> Sincronizada na Nuvem
+          <div className="space-y-4 sm:space-y-6 pb-6">
+            <div className="flex items-center justify-between gap-2.5">
+              <div className="min-w-0">
+                <p className="text-[10px] sm:text-[11px] uppercase tracking-[0.12em] font-semibold text-[#FB7185] flex items-center gap-1 whitespace-nowrap">
+                  <Library className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
+                  <span className="sm:hidden">Nuvem</span>
+                  <span className="hidden sm:inline">Sincronizada na Nuvem</span>
                 </p>
-                <h1 className="text-2xl sm:text-3xl font-bold tracking-[-0.03em] text-[#F5F5F7] mt-0.5">
+                <h1 className="text-xl sm:text-3xl font-bold tracking-[-0.03em] text-[#F5F5F7] mt-0.5 truncate">
                   Sua Biblioteca
                 </h1>
               </div>
@@ -1097,9 +1099,9 @@ export function MainWorkspace({
                 <button
                   type="button"
                   onClick={onOpenNewPlaylist}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-[#E11D48] hover:bg-[#BE123C] text-xs font-semibold text-white shadow-[0_8px_20px_rgba(225,29,72,0.3)] active:scale-95 transition-all cursor-pointer"
+                  className="inline-flex items-center gap-1 px-3 sm:px-3.5 py-1.5 sm:py-2 rounded-full bg-[#E11D48] hover:bg-[#BE123C] text-[11px] sm:text-xs font-semibold text-white shadow-[0_6px_18px_rgba(225,29,72,0.3)] active:scale-95 transition-all cursor-pointer whitespace-nowrap shrink-0"
                 >
-                  <Plus className="w-4 h-4" />
+                  <Plus className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
                   Nova Playlist
                 </button>
               )}
@@ -1108,18 +1110,18 @@ export function MainWorkspace({
             {/* Músicas Curtidas Featured Card */}
             <div
               onClick={() => onNavigate({ type: "liked" })}
-              className="p-4 sm:p-5 rounded-[22px] bg-gradient-to-br from-[#E11D48]/28 via-[#7F1D1D]/24 to-[#141418] ring-1 ring-[#E11D48]/30 flex items-center justify-between gap-3.5 cursor-pointer active:scale-[0.99] transition-transform"
+              className="p-3 sm:p-5 rounded-[18px] sm:rounded-[22px] bg-gradient-to-br from-[#E11D48]/28 via-[#7F1D1D]/24 to-[#141418] ring-1 ring-[#E11D48]/30 flex items-center justify-between gap-3 cursor-pointer active:scale-[0.99] transition-transform"
             >
-              <div className="flex items-center gap-3.5 min-w-0">
-                <div className="w-14 h-14 rounded-[14px] bg-gradient-to-br from-[#E11D48] to-[#7F1D1D] flex items-center justify-center shrink-0 shadow-lg ring-1 ring-white/15">
-                  <Heart className="w-6 h-6 text-white fill-white" />
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-11 h-11 sm:w-14 sm:h-14 rounded-[12px] sm:rounded-[14px] bg-gradient-to-br from-[#E11D48] to-[#7F1D1D] flex items-center justify-center shrink-0 shadow-lg ring-1 ring-white/15">
+                  <Heart className="w-5 h-5 sm:w-6 sm:h-6 text-white fill-white" />
                 </div>
                 <div className="min-w-0">
-                  <p className="text-base font-bold text-[#F5F5F7] truncate">
+                  <p className="text-[14.5px] sm:text-base font-bold text-[#F5F5F7] truncate">
                     Músicas Curtidas
                   </p>
-                  <p className="text-xs text-[#F5F5F7]/70 mt-0.5">
-                    {likedTracks.length} faixas salvas · Desktop & Mobile
+                  <p className="text-[11px] sm:text-xs text-[#F5F5F7]/70 mt-0.5 truncate">
+                    {likedTracks.length} faixas · Desktop & Mobile
                   </p>
                 </div>
               </div>
@@ -1132,52 +1134,51 @@ export function MainWorkspace({
                     playListSequential(likedTracks, "Músicas Curtidas");
                   }}
                   aria-label="Reproduzir Músicas Curtidas"
-                  className="w-10 h-10 rounded-full bg-[#E11D48] text-white flex items-center justify-center shadow-md shrink-0"
+                  className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-[#E11D48] text-white flex items-center justify-center shadow-md shrink-0"
                 >
-                  <Play className="w-4 h-4 fill-current ml-0.5" />
+                  <Play className="w-3.5 h-3.5 sm:w-4 sm:h-4 fill-current ml-0.5" />
                 </button>
               )}
             </div>
 
             {/* Playlists List */}
-            <div className="space-y-2.5">
-              <p className="text-xs font-semibold uppercase tracking-[0.12em] text-[#8A8A93] px-1">
+            <div className="space-y-2">
+              <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-[#8A8A93] px-1">
                 Playlists ({playlists.length})
               </p>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 {playlists.map((pl) => (
                   <div
                     key={pl.id}
                     onClick={() => onNavigate({ type: "playlist", id: pl.id })}
-                    className="p-3 rounded-[18px] bg-white/[0.04] hover:bg-white/[0.07] ring-1 ring-white/[0.08] flex items-center justify-between gap-3 cursor-pointer active:scale-[0.99] transition-all"
+                    className="p-2.5 sm:p-3 rounded-[15px] sm:rounded-[18px] bg-white/[0.04] hover:bg-white/[0.07] ring-1 ring-white/[0.08] flex items-center justify-between gap-2.5 cursor-pointer active:scale-[0.99] transition-all"
                   >
-                    <div className="flex items-center gap-3 min-w-0">
+                    <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
                       <img
                         src={pl.coverUrl || "/assets/logos/app-icon.jpg"}
                         alt={pl.name}
-                        className="w-13 h-13 rounded-[12px] object-cover aspect-square shrink-0 ring-1 ring-white/[0.1]"
+                        className="w-11 h-11 sm:w-13 sm:h-13 rounded-[10px] sm:rounded-[12px] object-cover aspect-square shrink-0 ring-1 ring-white/[0.1]"
                       />
                       <div className="min-w-0">
-                        <p className="text-[14.5px] font-bold text-[#F5F5F7] truncate">
+                        <p className="text-[13.5px] sm:text-[14.5px] font-bold text-[#F5F5F7] truncate">
                           {pl.name}
                         </p>
-                        <p className="text-xs text-[#8A8A93] mt-0.5 truncate">
-                          {pl.tracks.length} faixas
-                        </p>
-                        {pl.branches && pl.branches.length > 0 && (
-                          <div className="flex flex-wrap items-center gap-1 mt-1">
-                            {pl.branches.map((br) => (
+                        <div className="flex items-center gap-1.5 mt-0.5 flex-wrap">
+                          <span className="text-[11px] sm:text-xs text-[#8A8A93] whitespace-nowrap">
+                            {pl.tracks.length} faixas
+                          </span>
+                          {pl.branches &&
+                            pl.branches.map((br) => (
                               <span
                                 key={br.id}
-                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#E11D48]/15 ring-1 ring-[#E11D48]/35 text-[10px] font-semibold text-[#FB7185]"
+                                className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-[#E11D48]/15 ring-1 ring-[#E11D48]/35 text-[9.5px] sm:text-[10px] font-semibold text-[#FB7185]"
                               >
                                 <GitBranch className="w-2.5 h-2.5" />
                                 {br.name}
                               </span>
                             ))}
-                          </div>
-                        )}
+                        </div>
                       </div>
                     </div>
 
@@ -1189,9 +1190,9 @@ export function MainWorkspace({
                           playListSequential(pl.tracks, pl.name);
                         }}
                         aria-label={`Reproduzir ${pl.name}`}
-                        className="w-9 h-9 rounded-full bg-white/[0.08] hover:bg-[#E11D48] text-[#F5F5F7] flex items-center justify-center shrink-0 transition-colors"
+                        className="w-8 h-8 sm:w-9 sm:h-9 rounded-full bg-white/[0.08] hover:bg-[#E11D48] text-[#F5F5F7] flex items-center justify-center shrink-0 transition-colors"
                       >
-                        <Play className="w-4 h-4 fill-current ml-0.5" />
+                        <Play className="w-3.5 h-3.5 sm:w-4 sm:h-4 fill-current ml-0.5" />
                       </button>
                     )}
                   </div>
@@ -1326,97 +1327,151 @@ export function MainWorkspace({
                   });
                 }
               }}
-              className="relative rounded-[26px] overflow-hidden ring-1 ring-white/[0.09] shadow-[0_24px_70px_rgba(0,0,0,0.65)] min-h-[260px]"
+              className="relative rounded-[22px] sm:rounded-[26px] overflow-hidden ring-1 ring-white/[0.09] shadow-[0_24px_70px_rgba(0,0,0,0.65)] sm:min-h-[260px]"
             >
               <div className="absolute inset-0">
                 <InteractiveWaveCanvas />
               </div>
 
-              <div className="relative z-10 p-6 sm:p-8 lg:p-9 flex flex-col sm:flex-row items-start sm:items-center gap-7">
-                {spotlightTrack && (
-                  <TiltCover
-                    src={spotlightTrack.coverUrl}
-                    alt={spotlightTrack.title}
-                    reflection
-                    onClick={() =>
-                      currentTrack?.id === spotlightTrack.id
-                        ? togglePlay()
-                        : playTrack(spotlightTrack, tracks)
-                    }
-                    className="w-36 h-36 sm:w-44 sm:h-44 rounded-[18px] shrink-0 cursor-pointer"
-                  />
+              <div className="relative z-10 p-4 sm:p-8 lg:p-9 flex flex-col sm:flex-row sm:items-center gap-3.5 sm:gap-7">
+                <div className="flex items-center gap-3.5 sm:contents">
+                  {spotlightTrack && (
+                    <TiltCover
+                      src={spotlightTrack.coverUrl}
+                      alt={spotlightTrack.title}
+                      reflection
+                      onClick={() =>
+                        currentTrack?.id === spotlightTrack.id
+                          ? togglePlay()
+                          : playTrack(spotlightTrack, tracks)
+                      }
+                      className="w-20 h-20 sm:w-44 sm:h-44 rounded-[14px] sm:rounded-[18px] shrink-0 cursor-pointer"
+                    />
+                  )}
+
+                  <div className="min-w-0 flex-1 space-y-1 sm:space-y-2.5">
+                    <div className="inline-flex items-center gap-1.5 px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-full bg-white/[0.07] backdrop-blur-md ring-1 ring-white/[0.1] text-[9.5px] sm:text-[11px] font-semibold uppercase tracking-[0.11em] text-[#FB7185] whitespace-nowrap">
+                      <span>Spotlight • Em Sincronia</span>
+                    </div>
+
+                    <h1 className="text-lg sm:text-3xl lg:text-[34px] font-bold tracking-[-0.03em] text-[#F5F5F7] leading-[1.15] max-w-2xl line-clamp-2">
+                      {spotlightTrack
+                        ? spotlightTrack.title
+                        : "Seu som em sincronia perfeita."}
+                    </h1>
+
+                    <p className="text-[12.5px] sm:text-[15px] font-medium text-[#F5F5F7]/70 truncate">
+                      {spotlightTrack
+                        ? `${spotlightTrack.artist}${
+                            spotlightTrack.album ? ` — ${spotlightTrack.album}` : ""
+                          }`
+                        : "Música, letras completas e videoclipes no mesmo palco."}
+                    </p>
+
+                    {lyricsSnippet && (
+                      <p className="hidden sm:block text-[13px] italic text-white/55 line-clamp-2 max-w-xl pt-0.5 leading-snug">
+                        “{lyricsSnippet}”
+                      </p>
+                    )}
+
+                    {spotlightTrack && (
+                      <div className="hidden sm:flex pt-2 flex-wrap items-center gap-2.5">
+                        <button
+                          onClick={() =>
+                            currentTrack?.id === spotlightTrack.id
+                              ? togglePlay()
+                              : playTrack(spotlightTrack, tracks)
+                          }
+                          className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-[#E11D48] hover:bg-[#BE123C] text-[13.5px] font-semibold text-white shadow-[0_10px_28px_rgba(225,29,72,0.38)] transition-all active:scale-95 cursor-pointer"
+                        >
+                          {currentTrack?.id === spotlightTrack.id && isPlaying ? (
+                            <>
+                              <Pause className="w-4 h-4 fill-current" />
+                              Pausar
+                            </>
+                          ) : (
+                            <>
+                              <Play className="w-4 h-4 fill-current" />
+                              Ouvir agora
+                            </>
+                          )}
+                        </button>
+
+                        <button
+                          onClick={() =>
+                            openTrackInMode(spotlightTrack, tracks, "video")
+                          }
+                          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-full bg-white/[0.08] hover:bg-white/[0.14] backdrop-blur-xl ring-1 ring-white/[0.12] text-[13px] font-semibold text-[#F5F5F7] transition-all cursor-pointer"
+                        >
+                          <PlaySquare className="w-4 h-4 text-[#FB7185]" />
+                          Videoclipe
+                        </button>
+
+                        <button
+                          onClick={() =>
+                            openTrackInMode(spotlightTrack, tracks, "lyrics")
+                          }
+                          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-full bg-white/[0.08] hover:bg-white/[0.14] backdrop-blur-xl ring-1 ring-white/[0.12] text-[13px] font-semibold text-[#F5F5F7] transition-all cursor-pointer"
+                        >
+                          <Mic2 className="w-4 h-4 text-[#FB7185]" />
+                          Letra
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* Mobile-only wrapped lyric quote + compact single-row action buttons */}
+                {lyricsSnippet && (
+                  <p className="sm:hidden text-[11.5px] italic text-white/60 leading-snug line-clamp-2 break-words">
+                    “{lyricsSnippet}”
+                  </p>
                 )}
 
-                <div className="min-w-0 flex-1 space-y-2.5">
-                  <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-full bg-white/[0.07] backdrop-blur-md ring-1 ring-white/[0.1] text-[11px] font-semibold uppercase tracking-[0.12em] text-[#FB7185]">
-                    <span>Spotlight • Em Sincronia</span>
+                {spotlightTrack && (
+                  <div className="flex sm:hidden items-center gap-2">
+                    <button
+                      onClick={() =>
+                        currentTrack?.id === spotlightTrack.id
+                          ? togglePlay()
+                          : playTrack(spotlightTrack, tracks)
+                      }
+                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#E11D48] text-[12px] font-semibold text-white shadow-[0_6px_18px_rgba(225,29,72,0.35)] active:scale-95 whitespace-nowrap cursor-pointer"
+                    >
+                      {currentTrack?.id === spotlightTrack.id && isPlaying ? (
+                        <>
+                          <Pause className="w-3.5 h-3.5 fill-current" />
+                          Pausar
+                        </>
+                      ) : (
+                        <>
+                          <Play className="w-3.5 h-3.5 fill-current" />
+                          Ouvir
+                        </>
+                      )}
+                    </button>
+
+                    <button
+                      onClick={() =>
+                        openTrackInMode(spotlightTrack, tracks, "video")
+                      }
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/[0.08] ring-1 ring-white/[0.12] text-[11.5px] font-semibold text-[#F5F5F7] whitespace-nowrap cursor-pointer"
+                    >
+                      <PlaySquare className="w-3.5 h-3.5 text-[#FB7185]" />
+                      Clipe
+                    </button>
+
+                    <button
+                      onClick={() =>
+                        openTrackInMode(spotlightTrack, tracks, "lyrics")
+                      }
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/[0.08] ring-1 ring-white/[0.12] text-[11.5px] font-semibold text-[#F5F5F7] whitespace-nowrap cursor-pointer"
+                    >
+                      <Mic2 className="w-3.5 h-3.5 text-[#FB7185]" />
+                      Letra
+                    </button>
                   </div>
-
-                  <h1 className="text-2xl sm:text-3xl lg:text-[34px] font-bold tracking-[-0.03em] text-[#F5F5F7] leading-[1.12] max-w-2xl">
-                    {spotlightTrack
-                      ? spotlightTrack.title
-                      : "Seu som em sincronia perfeita."}
-                  </h1>
-
-                  <p className="text-[15px] font-medium text-[#F5F5F7]/70">
-                    {spotlightTrack
-                      ? `${spotlightTrack.artist}${
-                          spotlightTrack.album ? ` — ${spotlightTrack.album}` : ""
-                        }`
-                      : "Música, letras completas e videoclipes no mesmo palco."}
-                  </p>
-
-                  {lyricsSnippet && (
-                    <p className="text-[13px] italic text-white/55 truncate max-w-xl pt-0.5">
-                      “{lyricsSnippet}”
-                    </p>
-                  )}
-
-                  {spotlightTrack && (
-                    <div className="pt-2 flex flex-wrap items-center gap-2.5">
-                      <button
-                        onClick={() =>
-                          currentTrack?.id === spotlightTrack.id
-                            ? togglePlay()
-                            : playTrack(spotlightTrack, tracks)
-                        }
-                        className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-[#E11D48] hover:bg-[#BE123C] text-[13.5px] font-semibold text-white shadow-[0_10px_28px_rgba(225,29,72,0.38)] transition-all active:scale-95 cursor-pointer"
-                      >
-                        {currentTrack?.id === spotlightTrack.id && isPlaying ? (
-                          <>
-                            <Pause className="w-4 h-4 fill-current" />
-                            Pausar
-                          </>
-                        ) : (
-                          <>
-                            <Play className="w-4 h-4 fill-current" />
-                            Ouvir agora
-                          </>
-                        )}
-                      </button>
-
-                      <button
-                        onClick={() =>
-                          openTrackInMode(spotlightTrack, tracks, "video")
-                        }
-                        className="inline-flex items-center gap-2 px-4 py-2.5 rounded-full bg-white/[0.08] hover:bg-white/[0.14] backdrop-blur-xl ring-1 ring-white/[0.12] text-[13px] font-semibold text-[#F5F5F7] transition-all cursor-pointer"
-                      >
-                        <PlaySquare className="w-4 h-4 text-[#FB7185]" />
-                        Videoclipe
-                      </button>
-
-                      <button
-                        onClick={() =>
-                          openTrackInMode(spotlightTrack, tracks, "lyrics")
-                        }
-                        className="inline-flex items-center gap-2 px-4 py-2.5 rounded-full bg-white/[0.08] hover:bg-white/[0.14] backdrop-blur-xl ring-1 ring-white/[0.12] text-[13px] font-semibold text-[#F5F5F7] transition-all cursor-pointer"
-                      >
-                        <Mic2 className="w-4 h-4 text-[#FB7185]" />
-                        Letra
-                      </button>
-                    </div>
-                  )}
-                </div>
+                )}
               </div>
             </motion.section>
 
