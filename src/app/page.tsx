@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { BarChart3, Brain, Home, Library, Search } from "lucide-react";
 import { CustomCursor } from "@/components/CustomCursor";
 import { DesktopTitleBar } from "@/components/DesktopTitleBar";
@@ -13,15 +13,100 @@ import { Sidebar, type AppView } from "@/components/Sidebar";
 import { TrackContextMenu } from "@/components/TrackContextMenu";
 import { PlayerProvider, usePlayer } from "@/context/PlayerContext";
 
+function isSameView(a: AppView, b: AppView): boolean {
+  if (a.type !== b.type) return false;
+  if (a.type === "playlist" && b.type === "playlist") return a.id === b.id;
+  return true;
+}
+
 function SoundTrackShell() {
-  const { setIsNowPlayingOpen } = usePlayer();
+  const {
+    isNowPlayingOpen,
+    setIsNowPlayingOpen,
+    isQueueOpen,
+    setIsQueueOpen,
+    contextMenuState,
+    closeTrackContextMenu,
+  } = usePlayer();
   const [activeView, setActiveView] = useState<AppView>({ type: "home" });
   const [newPlaylistOpen, setNewPlaylistOpen] = useState(false);
+  const viewHistoryRef = useRef<AppView[]>([]);
 
-  const mobileNav = (view: AppView) => {
-    setIsNowPlayingOpen(false);
-    setActiveView(view);
-  };
+  const navigate = useCallback((nextView: AppView) => {
+    setActiveView((prev) => {
+      if (!isSameView(prev, nextView)) {
+        viewHistoryRef.current = [...viewHistoryRef.current.slice(-20), prev];
+      }
+      return nextView;
+    });
+  }, []);
+
+  const mobileNav = useCallback(
+    (view: AppView) => {
+      setIsNowPlayingOpen(false);
+      navigate(view);
+    },
+    [setIsNowPlayingOpen, navigate]
+  );
+
+  // Keep Android native back-button handler in sync with in-app overlays & view stack
+  const canGoBackInApp =
+    Boolean(contextMenuState) ||
+    newPlaylistOpen ||
+    isQueueOpen ||
+    isNowPlayingOpen ||
+    viewHistoryRef.current.length > 0 ||
+    activeView.type !== "home";
+
+  useEffect(() => {
+    try {
+      window.SoundtrackAndroidNative?.setCanGoBack?.(canGoBackInApp);
+    } catch {
+      // ignore
+    }
+  }, [canGoBackInApp]);
+
+  useEffect(() => {
+    const onAndroidBack = () => {
+      if (contextMenuState) {
+        closeTrackContextMenu();
+        return;
+      }
+      if (newPlaylistOpen) {
+        setNewPlaylistOpen(false);
+        return;
+      }
+      if (isQueueOpen) {
+        setIsQueueOpen(false);
+        return;
+      }
+      if (isNowPlayingOpen) {
+        setIsNowPlayingOpen(false);
+        return;
+      }
+      if (viewHistoryRef.current.length > 0) {
+        const previous = viewHistoryRef.current[viewHistoryRef.current.length - 1];
+        viewHistoryRef.current = viewHistoryRef.current.slice(0, -1);
+        setActiveView(previous);
+        return;
+      }
+      if (activeView.type !== "home") {
+        setActiveView({ type: "home" });
+      }
+    };
+
+    window.addEventListener("st-android-back", onAndroidBack);
+    return () => window.removeEventListener("st-android-back", onAndroidBack);
+  }, [
+    contextMenuState,
+    closeTrackContextMenu,
+    newPlaylistOpen,
+    isQueueOpen,
+    setIsQueueOpen,
+    isNowPlayingOpen,
+    setIsNowPlayingOpen,
+    activeView,
+  ]);
 
   const isLibraryActive =
     activeView.type === "library" ||
@@ -37,14 +122,14 @@ function SoundTrackShell() {
       <div className="flex-1 flex gap-2.5 px-2 sm:px-2.5 pt-2 sm:pt-2.5 pb-1.5 min-h-0 relative">
         <Sidebar
           activeView={activeView}
-          onNavigate={setActiveView}
+          onNavigate={navigate}
           onOpenNewPlaylist={() => setNewPlaylistOpen(true)}
         />
 
         <div className="flex-1 flex min-w-0 relative">
           <MainWorkspace
             activeView={activeView}
-            onNavigate={setActiveView}
+            onNavigate={navigate}
             onOpenNewPlaylist={() => setNewPlaylistOpen(true)}
           />
           <NowPlayingStage />

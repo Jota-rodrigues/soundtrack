@@ -5,6 +5,7 @@ declare global {
     SoundtrackAndroidNative?: {
       getDeviceName?: () => string;
       hasNativeAudio?: () => boolean;
+      setCanGoBack?: (canGoBack: boolean) => void;
       nativeLoadTrack?: (
         youtubeId: string,
         title: string,

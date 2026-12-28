@@ -3217,6 +3217,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       isPlaying,
       hasTrack: Boolean(currentTrack),
       coverUrl: currentTrack?.coverUrl ?? "",
+      positionMs: Math.round(Math.max(0, currentTimeRef.current) * 1000),
+      durationMs: Math.round(Math.max(0, durationRef.current) * 1000),
     };
 
     window.soundtrackDesktop?.syncPlaybackState(statePayload);
@@ -3262,6 +3264,11 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         nextTrack();
       } else if (cmd === "prev") {
         prevTrack();
+      } else if (cmd.startsWith("seek:")) {
+        const sec = Number(cmd.slice(5));
+        if (Number.isFinite(sec) && sec >= 0) {
+          seekTo(sec);
+        }
       }
     };
 
