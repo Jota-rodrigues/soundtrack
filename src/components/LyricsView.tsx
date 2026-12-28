@@ -70,6 +70,35 @@ function splitPlainIntoFalas(plain: string): Array<{ text: string; startRatio: n
   });
 }
 
+const SYNC_OFFSET_STORAGE_KEY = "st_lyrics_sync_offset_v1";
+
+function loadSavedSyncOffset(trackId: string): number {
+  try {
+    const raw = localStorage.getItem(SYNC_OFFSET_STORAGE_KEY);
+    if (!raw) return 0;
+    const map = JSON.parse(raw) as Record<string, number>;
+    const val = map[trackId];
+    return typeof val === "number" && Number.isFinite(val) ? val : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function saveSyncOffset(trackId: string, offset: number) {
+  try {
+    const raw = localStorage.getItem(SYNC_OFFSET_STORAGE_KEY);
+    const map = raw ? (JSON.parse(raw) as Record<string, number>) : {};
+    if (offset === 0) {
+      delete map[trackId];
+    } else {
+      map[trackId] = offset;
+    }
+    localStorage.setItem(SYNC_OFFSET_STORAGE_KEY, JSON.stringify(map));
+  } catch {
+    // ignore storage errors
+  }
+}
+
 export function LyricsView({
   compact = false,
   showEditor = false,
@@ -109,12 +138,20 @@ export function LyricsView({
 
   useEffect(() => {
     setSelectedPlainIdx(null);
-    setSyncOffset(0);
+    setSyncOffset(currentTrack?.id ? loadSavedSyncOffset(currentTrack.id) : 0);
     setUserScrolling(false);
     if (scrollContainerRef.current) {
       scrollContainerRef.current.scrollTo({ top: 0, behavior: "auto" });
     }
   }, [currentTrack?.id]);
+
+  const updateSyncOffset = (nextOffset: number) => {
+    const rounded = Number(nextOffset.toFixed(1));
+    setSyncOffset(rounded);
+    if (currentTrack?.id) {
+      saveSyncOffset(currentTrack.id, rounded);
+    }
+  };
 
   useEffect(() => {
     return () => {
@@ -245,7 +282,7 @@ export function LyricsView({
           <span className="text-white/50 mr-0.5">Sync</span>
           <button
             type="button"
-            onClick={() => setSyncOffset((s) => Number((s - 0.5).toFixed(1)))}
+            onClick={() => updateSyncOffset(syncOffset - 0.5)}
             title="Atrasar letra (-0.5s)"
             className="p-1 rounded-full hover:bg-white/15 hover:text-white cursor-pointer"
           >
@@ -256,7 +293,7 @@ export function LyricsView({
           </span>
           <button
             type="button"
-            onClick={() => setSyncOffset((s) => Number((s + 0.5).toFixed(1)))}
+            onClick={() => updateSyncOffset(syncOffset + 0.5)}
             title="Adiantar letra (+0.5s)"
             className="p-1 rounded-full hover:bg-white/15 hover:text-white cursor-pointer"
           >
@@ -265,7 +302,7 @@ export function LyricsView({
           {syncOffset !== 0 && (
             <button
               type="button"
-              onClick={() => setSyncOffset(0)}
+              onClick={() => updateSyncOffset(0)}
               title="Resetar sync"
               className="p-1 rounded-full hover:bg-white/15 hover:text-white cursor-pointer"
             >

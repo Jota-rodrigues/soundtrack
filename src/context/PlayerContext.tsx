@@ -1318,6 +1318,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       return;
     }
     let cancelled = false;
+    setLyrics(null);
     setLyricsLoading(true);
     fetch(`/api/lyrics?trackId=${encodeURIComponent(currentTrack.id)}`)
       .then((r) => r.json())
