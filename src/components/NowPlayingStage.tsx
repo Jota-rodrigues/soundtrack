@@ -10,6 +10,7 @@ import {
   ListMusic,
   Loader2,
   Mic2,
+  MonitorSpeaker,
   MoreHorizontal,
   Pause,
   Play,
@@ -25,6 +26,7 @@ import { useAmbientColor } from "@/lib/ambient-color";
 import { LyricsView } from "./LyricsView";
 import { TiltCover } from "./TiltCover";
 import { VinylDisc } from "./VinylDisc";
+import { DeviceConnectMenu } from "./DeviceConnectMenu";
 
 function formatTime(sec: number): string {
   if (!sec || Number.isNaN(sec)) return "0:00";
@@ -49,6 +51,8 @@ export function NowPlayingStage() {
     stageMode,
     setStageMode,
     connectedPeers,
+    audioOutputDeviceName,
+    isRemoteControlling,
     togglePlay,
     nextTrack,
     prevTrack,
@@ -64,10 +68,12 @@ export function NowPlayingStage() {
   } = usePlayer();
 
   const [lyricsEditorOpen, setLyricsEditorOpen] = useState(false);
+  const [connectSheetOpen, setConnectSheetOpen] = useState(false);
   const ambient = useAmbientColor(currentTrack?.coverUrl);
   const showVideo = isNowPlayingOpen && (stageMode === "video" || stageMode === "split");
   const progress = duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0;
   const primaryPeer = connectedPeers[0] ?? null;
+  const activeOutputLabel = audioOutputDeviceName || primaryPeer?.deviceName || null;
 
   return (
     <>
@@ -121,11 +127,17 @@ export function NowPlayingStage() {
                   <span className="text-sm sm:text-base font-bold tracking-[-0.02em] text-white truncate block">
                     {currentTrack.album || currentTrack.genre}
                   </span>
-                  {primaryPeer && (
-                    <span className="text-[10.5px] font-semibold text-emerald-400 flex items-center gap-1 truncate">
+                  {(isRemoteControlling || primaryPeer) && (
+                    <button
+                      type="button"
+                      onClick={() => setConnectSheetOpen(true)}
+                      className="text-[10.5px] font-semibold text-emerald-400 flex items-center gap-1 truncate cursor-pointer"
+                    >
                       <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse shrink-0" />
-                      Live · {primaryPeer.deviceName}
-                    </span>
+                      {isRemoteControlling && activeOutputLabel
+                        ? `Tocando em ${activeOutputLabel}`
+                        : `Live · ${primaryPeer?.deviceName}`}
+                    </button>
                   )}
                 </div>
               </div>
@@ -235,7 +247,7 @@ export function NowPlayingStage() {
                           damping: 24,
                           delay: 0.05,
                         }}
-                        className="hidden xs:block sm:block absolute -left-[34%] sm:-left-[42%] z-0 w-[88%] sm:w-[92%] h-[88%] sm:h-[92%] pointer-events-none select-none"
+                        className="absolute -left-[30%] sm:-left-[42%] z-0 w-[88%] sm:w-[92%] h-[88%] sm:h-[92%] pointer-events-none select-none"
                       >
                         <VinylDisc
                           coverUrl={currentTrack.coverUrl}
@@ -315,7 +327,7 @@ export function NowPlayingStage() {
                     className="w-full h-full min-h-0 flex flex-col lg:flex-row lg:justify-end pt-[calc(26vh+8px)] lg:pt-0"
                   >
                     <div
-                      className="w-full lg:w-[41%] flex-1 lg:h-full min-h-0 flex flex-col rounded-[20px] sm:rounded-[22px] ring-1 ring-white/[0.1] p-3.5 sm:p-6 shadow-2xl overflow-hidden transition-[background] duration-700"
+                      className="w-full lg:w-[41%] flex-1 lg:flex-none lg:h-full min-h-0 flex flex-col rounded-[20px] sm:rounded-[22px] ring-1 ring-white/[0.1] p-3.5 sm:p-6 shadow-2xl overflow-hidden transition-[background] duration-700"
                       style={{ background: ambient.lyricsBg }}
                     >
                       <LyricsView
@@ -451,17 +463,30 @@ export function NowPlayingStage() {
                 </button>
               </div>
 
-              {/* Bottom Utility Bar: Queue & Quick Info */}
-              <div className="flex items-center justify-between pt-0.5 text-xs text-white/65">
-                <span className="truncate max-w-[65%]">
-                  {primaryPeer
-                    ? `Sincronizado com ${primaryPeer.deviceName}`
-                    : `${currentTrack.title} · ${currentTrack.artist}`}
-                </span>
+              {/* Bottom Utility Bar: Connect Switcher & Queue */}
+              <div className="flex items-center justify-between pt-0.5 text-xs text-white/65 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setConnectSheetOpen(true)}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full ring-1 transition-colors max-w-[68%] ${
+                    isRemoteControlling || primaryPeer
+                      ? "bg-emerald-500/15 text-emerald-300 ring-emerald-400/35"
+                      : "bg-white/[0.08] text-white/85 ring-white/[0.1]"
+                  }`}
+                >
+                  <MonitorSpeaker className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">
+                    {isRemoteControlling && activeOutputLabel
+                      ? `Tocando em ${activeOutputLabel}`
+                      : primaryPeer
+                      ? `Dispositivos (${connectedPeers.length + 1})`
+                      : "Dispositivos"}
+                  </span>
+                </button>
                 <button
                   type="button"
                   onClick={() => setIsQueueOpen(!isQueueOpen)}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full ring-1 transition-colors ${
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full ring-1 transition-colors shrink-0 ${
                     isQueueOpen
                       ? "bg-[#E11D48]/20 text-[#FB7185] ring-[#E11D48]/40"
                       : "bg-white/[0.08] text-white/85 ring-white/[0.1]"
@@ -475,6 +500,12 @@ export function NowPlayingStage() {
           </motion.div>
         )}
       </AnimatePresence>
+
+      <DeviceConnectMenu
+        open={connectSheetOpen}
+        onClose={() => setConnectSheetOpen(false)}
+        variant="sheet"
+      />
     </>
   );
 }

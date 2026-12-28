@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useRef } from "react";
+import React, { useRef, useState } from "react";
 import { motion, useMotionValue, useSpring } from "framer-motion";
 import {
   Columns2,
@@ -10,6 +10,7 @@ import {
   Maximize2,
   Mic2,
   Monitor,
+  MonitorSpeaker,
   Pause,
   Play,
   PlaySquare,
@@ -23,6 +24,7 @@ import {
   VolumeX,
 } from "lucide-react";
 import { usePlayer } from "@/context/PlayerContext";
+import { DeviceConnectMenu } from "./DeviceConnectMenu";
 
 function formatTime(sec: number): string {
   if (!sec || Number.isNaN(sec)) return "0:00";
@@ -99,6 +101,9 @@ export function PlayerBar() {
     isQueueOpen,
     liveStatus,
     connectedPeers,
+    audioOutputDeviceName,
+    audioOutputPlatform,
+    isRemoteControlling,
     togglePlay,
     nextTrack,
     prevTrack,
@@ -116,8 +121,10 @@ export function PlayerBar() {
     openTrackContextMenu,
   } = usePlayer();
 
+  const [connectOpen, setConnectOpen] = useState(false);
   const progress = duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0;
   const primaryPeer = connectedPeers[0] ?? null;
+  const activeOutputLabel = audioOutputDeviceName || primaryPeer?.deviceName || null;
 
   return (
     <>
@@ -140,12 +147,17 @@ export function PlayerBar() {
                   {currentTrack.title}
                 </p>
                 <div className="flex items-center gap-1.5 min-w-0 mt-0.5">
-                  {primaryPeer && (
+                  {isRemoteControlling && activeOutputLabel ? (
+                    <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-400 shrink-0">
+                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                      Tocando em {activeOutputLabel} ·
+                    </span>
+                  ) : primaryPeer ? (
                     <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-400 shrink-0">
                       <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
                       {primaryPeer.deviceName} ·
                     </span>
-                  )}
+                  ) : null}
                   <p className="text-[11.5px] text-[#8A8A93] truncate">
                     {currentTrack.artist}
                   </p>
@@ -154,6 +166,19 @@ export function PlayerBar() {
             </button>
 
             <div className="flex items-center gap-0.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => setConnectOpen(true)}
+                aria-label="Trocar dispositivo (Soundtrack Connect)"
+                className={`w-9 h-9 rounded-full flex items-center justify-center active:scale-105 transition-all ${
+                  isRemoteControlling || connectedPeers.length > 0
+                    ? "text-emerald-400"
+                    : "text-[#8A8A93]"
+                }`}
+              >
+                <MonitorSpeaker className="w-[17px] h-[17px]" />
+              </button>
+
               <button
                 type="button"
                 onClick={() => toggleLike(currentTrack.id)}
@@ -205,8 +230,39 @@ export function PlayerBar() {
         </div>
       )}
 
+      {/* MOBILE CONNECT SHEET */}
+      <div className="md:hidden">
+        <DeviceConnectMenu
+          open={connectOpen}
+          onClose={() => setConnectOpen(false)}
+          variant="sheet"
+        />
+      </div>
+
       {/* DESKTOP FULL 3-COLUMN PLAYER BAR (md+) */}
       <footer className="hidden md:block px-2.5 pb-2.5 pt-1 shrink-0 z-50">
+        {isRemoteControlling && activeOutputLabel && (
+          <div className="mb-1.5 px-3.5 py-1 rounded-[12px] bg-emerald-500/14 ring-1 ring-emerald-400/30 flex items-center justify-between text-[11px] font-semibold text-emerald-300">
+            <span className="flex items-center gap-2 truncate">
+              {audioOutputPlatform === "mobile" ? (
+                <Smartphone className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+              ) : (
+                <Monitor className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+              )}
+              <span className="truncate">
+                Tocando agora em <strong className="text-white">{activeOutputLabel}</strong> ·
+                Controle remoto ativo
+              </span>
+            </span>
+            <button
+              type="button"
+              onClick={() => setConnectOpen(true)}
+              className="text-[11px] underline underline-offset-2 text-emerald-200 hover:text-white shrink-0 ml-3 cursor-pointer"
+            >
+              Trocar dispositivo
+            </button>
+          </div>
+        )}
         <div className="h-[80px] rounded-[22px] bg-[#141418]/82 backdrop-blur-2xl ring-1 ring-white/[0.09] shadow-[0_20px_50px_rgba(0,0,0,0.72),inset_0_1px_0_0_rgba(255,255,255,0.07)] px-4 sm:px-6 flex items-center justify-between gap-4">
           {/* Left: Track info & 1:1 Album Art */}
           <div
@@ -335,26 +391,60 @@ export function PlayerBar() {
             </div>
           </div>
 
-          {/* Right: Live Sync Pill, Stage Mode Toggles & Volume */}
+          {/* Right: Soundtrack Connect, Stage Mode Toggles & Volume */}
           <div className="flex items-center justify-end gap-1.5 w-[30%]">
-            {primaryPeer ? (
-              <div
-                title={`Sincronizado ao vivo com ${primaryPeer.deviceName}`}
-                className="hidden lg:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/12 ring-1 ring-emerald-400/35 text-[11px] font-semibold text-emerald-300 mr-1 max-w-[148px]"
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setConnectOpen((v) => !v)}
+                title={
+                  isRemoteControlling && activeOutputLabel
+                    ? `Tocando em ${activeOutputLabel} · Clique para trocar dispositivo`
+                    : primaryPeer
+                    ? `Conectado com ${primaryPeer.deviceName} · Clique para trocar saída de áudio`
+                    : "Soundtrack Connect — Trocar dispositivo"
+                }
+                className={`relative inline-flex items-center gap-1.5 rounded-xl transition-all cursor-pointer ${
+                  isRemoteControlling || primaryPeer
+                    ? "px-2.5 py-1.5 rounded-full bg-emerald-500/14 ring-1 ring-emerald-400/35 text-[11px] font-semibold text-emerald-300 hover:bg-emerald-500/20 max-w-[165px]"
+                    : connectOpen
+                    ? "p-2 text-[#E11D48] bg-[#E11D48]/14"
+                    : "p-2 text-[#8A8A93] hover:text-[#F5F5F7] hover:bg-white/[0.06]"
+                }`}
               >
-                {primaryPeer.platform === "mobile" ? (
-                  <Smartphone className="w-3.5 h-3.5 shrink-0 text-emerald-400" />
+                {isRemoteControlling ? (
+                  audioOutputPlatform === "mobile" ? (
+                    <Smartphone className="w-3.5 h-3.5 shrink-0 text-emerald-400" />
+                  ) : (
+                    <Monitor className="w-3.5 h-3.5 shrink-0 text-emerald-400" />
+                  )
+                ) : primaryPeer ? (
+                  primaryPeer.platform === "mobile" ? (
+                    <Smartphone className="w-3.5 h-3.5 shrink-0 text-emerald-400" />
+                  ) : (
+                    <Monitor className="w-3.5 h-3.5 shrink-0 text-emerald-400" />
+                  )
                 ) : (
-                  <Monitor className="w-3.5 h-3.5 shrink-0 text-emerald-400" />
+                  <MonitorSpeaker className="w-[17px] h-[17px]" />
                 )}
-                <span className="truncate">{primaryPeer.deviceName}</span>
-              </div>
-            ) : liveStatus === "connected" ? (
-              <span
-                title="Live Sync conectado à nuvem"
-                className="hidden xl:inline-block w-2 h-2 rounded-full bg-emerald-400/75 mr-1"
+                {(isRemoteControlling || primaryPeer) && (
+                  <span className="hidden lg:inline truncate">
+                    {isRemoteControlling
+                      ? activeOutputLabel
+                      : primaryPeer?.deviceName}
+                  </span>
+                )}
+                {!primaryPeer && !isRemoteControlling && liveStatus === "connected" && (
+                  <span className="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-emerald-400/80" />
+                )}
+              </button>
+
+              <DeviceConnectMenu
+                open={connectOpen}
+                onClose={() => setConnectOpen(false)}
+                variant="popover"
               />
-            ) : null}
+            </div>
 
             <button
               onClick={toggleLyricsMode}
