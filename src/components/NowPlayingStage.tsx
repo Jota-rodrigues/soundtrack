@@ -105,7 +105,7 @@ export function NowPlayingStage() {
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 24, scale: 0.99 }}
             transition={{ type: "spring", stiffness: 280, damping: 28 }}
-            className="fixed inset-0 z-[60] md:absolute md:inset-0 md:z-30 flex flex-col overflow-hidden rounded-none md:rounded-[24px] md:ring-1 md:ring-white/[0.08] pt-[env(safe-area-inset-top,0px)] pb-[max(0.75rem,env(safe-area-inset-bottom,0px))] md:pt-0 md:pb-0 transition-[background] duration-700"
+            className="fixed inset-0 z-[60] md:absolute md:inset-0 md:z-30 flex flex-col overflow-hidden rounded-none md:rounded-[24px] md:ring-1 md:ring-white/[0.08] bg-[#0A0A0C] pt-[env(safe-area-inset-top,0px)] pb-[max(0.75rem,env(safe-area-inset-bottom,0px))] md:pt-0 md:pb-0 transition-[background] duration-700"
             style={{
               background:
                 stageMode === "lyrics"
@@ -236,7 +236,7 @@ export function NowPlayingStage() {
                     transition={{ type: "spring", stiffness: 260, damping: 26 }}
                     className="flex flex-col items-center text-center max-w-md w-full"
                   >
-                    <div className="relative flex items-center justify-center">
+                    <div className="relative flex items-center justify-center translate-x-[13%] sm:translate-x-[18%]">
                       <motion.div
                         initial={{ x: 56, opacity: 0 }}
                         animate={{ x: 0, opacity: 1 }}
@@ -260,7 +260,7 @@ export function NowPlayingStage() {
                           src={currentTrack.coverUrl}
                           alt={currentTrack.title}
                           reflection
-                          className="w-60 h-60 sm:w-[330px] sm:h-[330px] rounded-[22px] group"
+                          className="w-[216px] h-[216px] sm:w-[330px] sm:h-[330px] rounded-[20px] sm:rounded-[22px] group"
                         >
                           <button
                             onClick={toggleVideoMode}
