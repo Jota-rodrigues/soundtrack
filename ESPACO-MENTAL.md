@@ -65,4 +65,9 @@ Espaço vivo para registrar pendências de arquitetura, ideias de produto e pró
 
 ## 📌 Próximas Pendências
 
-*(Todas as features e ideias desta onda foram concluídas! Adicione novas ideias aqui ou diretamente no Espaço Mental dentro do app.)*
+### 11. Áudio nativo em segundo plano no Android (ExoPlayer / Media3)
+- **Status:** `Próxima Feature` · **Prioridade:** `Alta`
+- **Conceito:** Substituir a dependência do `<iframe>` do YouTube na `WebView` quando o app estiver no Android (APK) por um player de áudio nativo (**ExoPlayer / Media3**) rodando diretamente dentro do `MediaPlaybackService.java`.
+- **Comportamento esperado:**
+  - Ao minimizar o Soundtrack, trocar de aplicativo ou desligar a tela no celular, a música continua tocando normalmente em segundo plano sem ser suspensa pelo `WebView`.
+  - Controles da notificação e tela de bloqueio (Play/Pause, Próxima, Anterior, barra de progresso/seek), fila, fade-out de 0,4s e sincronização em tempo real com o **Soundtrack Connect** funcionando em sincronia com o player nativo.

@@ -27,6 +27,14 @@ const COMPLETED_WAVE_4_IDS = new Set([
 
 const DEFAULT_NOTES: MentalNoteItem[] = [
   {
+    id: "android-native-exoplayer-1",
+    title: "Áudio nativo em segundo plano no Android (ExoPlayer / Media3)",
+    tag: "Próxima Feature",
+    description:
+      "Integrar o ExoPlayer (AndroidX Media3) diretamente no MediaPlaybackService.java para reproduzir o áudio nativamente no APK Android sem depender da WebView/iframe do YouTube quando o app for minimizado ou a tela desligar. Manter controles na notificação/tela de bloqueio, progresso sincronizado com a UI, fade-out suave e integração total com o Soundtrack Connect.",
+    createdAt: "2026-12-28",
+  },
+  {
     id: "soundtrack-connect-1",
     title: "Trocar Dispositivo (Soundtrack Connect)",
     tag: "Concluído",
