@@ -1,4 +1,4 @@
-import { NextResponse } from "next/server";
+import { connection, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { resolveAlbumArtwork } from "@/lib/artwork";
 import importedCatalog from "@/lib/imported-playlists.json";
@@ -183,6 +183,7 @@ async function ensureSeeded() {
 }
 
 export async function GET() {
+  await connection();
   try {
     if (!seedPromise) {
       seedPromise = ensureSeeded().finally(() => {

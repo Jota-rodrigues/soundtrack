@@ -253,20 +253,50 @@ function waitForServer(url, timeoutMs = 45000) {
   });
 }
 
-function toPrismaFileUrl(filePath) {
-  return `file:${filePath.replace(/\\/g, "/")}`;
+const DEFAULT_REMOTE_URL = "https://soundtrack-api-cqvk.onrender.com";
+
+function parseEnvFile(filePath) {
+  const vars = {};
+  if (!filePath || !fs.existsSync(filePath)) return vars;
+  const content = fs.readFileSync(filePath, "utf8");
+  for (const rawLine of content.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith("#")) continue;
+    const eqIdx = line.indexOf("=");
+    if (eqIdx <= 0) continue;
+    const key = line.slice(0, eqIdx).trim();
+    let val = line.slice(eqIdx + 1).trim();
+    if (
+      (val.startsWith('"') && val.endsWith('"')) ||
+      (val.startsWith("'") && val.endsWith("'"))
+    ) {
+      val = val.slice(1, -1);
+    }
+    vars[key] = val;
+  }
+  return vars;
 }
 
-function ensurePackagedDatabase() {
-  const userDbPath = path.join(app.getPath("userData"), "soundtrack.db");
-  if (!fs.existsSync(userDbPath)) {
-    const seededDb = path.join(process.resourcesPath, "prisma", "dev.db");
-    fs.mkdirSync(path.dirname(userDbPath), { recursive: true });
-    if (fs.existsSync(seededDb)) {
-      fs.copyFileSync(seededDb, userDbPath);
+function resolveRuntimeEnv() {
+  const projectEnvPath = path.join(__dirname, "..", ".env");
+  const userEnvPath = path.join(app.getPath("userData"), "soundtrack.env");
+
+  const projectVars = parseEnvFile(projectEnvPath);
+  if (projectVars.DATABASE_URL && projectVars.DATABASE_URL.startsWith("postgres")) {
+    try {
+      fs.mkdirSync(path.dirname(userEnvPath), { recursive: true });
+      fs.copyFileSync(projectEnvPath, userEnvPath);
+    } catch {
+      // ignore if userData not writable
     }
   }
-  return userDbPath;
+
+  const userVars = parseEnvFile(userEnvPath);
+  return {
+    ...userVars,
+    ...projectVars,
+    ...process.env,
+  };
 }
 
 async function startBackendServer() {
@@ -274,6 +304,16 @@ async function startBackendServer() {
     const url = process.env.SOUNDTRACK_DEV_URL;
     await waitForServer(url);
     return url;
+  }
+
+  const runtimeEnv = resolveRuntimeEnv();
+  const hasCloudPostgres =
+    typeof runtimeEnv.DATABASE_URL === "string" &&
+    runtimeEnv.DATABASE_URL.startsWith("postgres");
+
+  // Fallback to hosted unified Render backend if no local PostgreSQL URL is configured
+  if (!hasCloudPostgres) {
+    return runtimeEnv.NEXT_PUBLIC_REMOTE_APP_URL || DEFAULT_REMOTE_URL;
   }
 
   const isProd = app.isPackaged || process.env.SOUNDTRACK_DESKTOP_PROD === "1";
@@ -287,24 +327,17 @@ async function startBackendServer() {
 
     const serverEntry = path.join(standaloneDir, "server.js");
     if (!fs.existsSync(serverEntry)) {
-      throw new Error(
-        `Standalone server not found at ${serverEntry}. Run "npm run desktop:prepare" first.`
-      );
+      return runtimeEnv.NEXT_PUBLIC_REMOTE_APP_URL || DEFAULT_REMOTE_URL;
     }
-
-    const dbPath = app.isPackaged
-      ? ensurePackagedDatabase()
-      : path.join(__dirname, "..", "prisma", "dev.db");
 
     serverProcess = spawn(process.execPath, [serverEntry], {
       cwd: standaloneDir,
       env: {
-        ...process.env,
+        ...runtimeEnv,
         ELECTRON_RUN_AS_NODE: "1",
         NODE_ENV: "production",
         PORT: String(port),
         HOSTNAME: HOST,
-        DATABASE_URL: toPrismaFileUrl(dbPath),
       },
       stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,
@@ -318,7 +351,7 @@ async function startBackendServer() {
       {
         cwd: projectRoot,
         env: {
-          ...process.env,
+          ...runtimeEnv,
           ELECTRON_RUN_AS_NODE: "1",
         },
         stdio: ["ignore", "pipe", "pipe"],

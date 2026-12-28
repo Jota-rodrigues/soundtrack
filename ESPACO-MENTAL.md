@@ -31,8 +31,20 @@ Espaço vivo para registrar pendências de arquitetura, ideias de produto e pró
 
 ---
 
+### 5. Versão mobile do Soundtrack (APK) & Live Connection
+- **Status:** `Concluído` · **Prioridade:** `Alta`
+- **Solução entregue:**
+  - **Banco de Dados & Backend Unificados:** Migração do SQLite local para **Supabase PostgreSQL** compartilhado entre Desktop (Electron) e Mobile (Render + APK), unificando em tempo real catálogo, músicas curtidas, playlists/ramificações, fila, cache de letras e estatísticas (`/stats`).
+  - **Live Connection (Desktop ↔ Mobile):** Sincronização em tempo real via **Supabase Realtime (Broadcast + Presence)** + sessão persistida em nuvem (`PlaybackSession`), espelhando instantaneamente faixa atual, fila, play/pause, minutagem compensada e continuidade ao reabrir o app.
+  - **UI Mobile Touch-First & APK Android:** Barra inferior completa com aba de Biblioteca, mini-player flutuante de toque, palco em tela cheia (Capa/Vinil, Videoclipe, Letra Sincronizada e Split vertical) e empacotamento Android (`.apk`) via Capacitor + `MediaPlaybackService` nativo em segundo plano com controles na barra de notificação e tela de bloqueio.
+
+---
+
 ## 📌 Próximas Pendências
 
-### 5. Versão mobile (APK)
-- **Status:** `Próxima Feature` · **Prioridade:** `Média`
-- Caminho provável: **PWA** instalável primeiro e depois empacotar com **Capacitor** (ou TWA) para gerar o `.apk`, com reprodução em segundo plano e layout de toque.
+### 6. Trocar Dispositivo (Soundtrack Connect)
+- **Status:** `Próxima Feature` · **Prioridade:** `Alta`
+- **Conceito:** Inspirada no menu **"Connect"** do Spotify, listando em tempo real os dispositivos ativos na conta/sessão (ex.: **Desktop** e **Galaxy A03 Core**).
+- **Comportamento esperado:**
+  - Quando ambos os dispositivos estiverem com o Soundtrack aberto simultaneamente, permitir ao usuário escolher **em qual dispositivo o áudio deve sair** (tocando exclusivamente no Desktop ou exclusivamente no Mobile, sem eco entre os dois).
+  - Transformar automaticamente o outro aparelho em um **controle remoto em tempo real** (trocar faixa, play/pause, scrubber de minutagem, fila, volume e letras sincronizadas acompanhando o dispositivo ativo).

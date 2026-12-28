@@ -7,9 +7,11 @@ import {
   GitBranch,
   GitMerge,
   Heart,
+  Library,
   ListPlus,
   Loader2,
   Mic2,
+  Monitor,
   MoreHorizontal,
   Pause,
   Pencil,
@@ -19,6 +21,7 @@ import {
   Search,
   Shuffle,
   SlidersHorizontal,
+  Smartphone,
   Trash2,
   X,
 } from "lucide-react";
@@ -27,6 +30,7 @@ import type { PlaylistItem, TrackItem } from "@/lib/types";
 import { InteractiveWaveCanvas } from "./InteractiveWaveCanvas";
 import { MentalSpaceView } from "./MentalSpaceView";
 import type { AppView } from "./Sidebar";
+import { SoundtrackLogo } from "./SoundtrackLogo";
 import { StatsView } from "./StatsView";
 import { TiltCover } from "./TiltCover";
 
@@ -67,9 +71,11 @@ function formatDuration(sec: number): string {
 export function MainWorkspace({
   activeView,
   onNavigate,
+  onOpenNewPlaylist,
 }: {
   activeView: AppView;
   onNavigate: (view: AppView) => void;
+  onOpenNewPlaylist?: () => void;
 }) {
   const {
     tracks,
@@ -77,6 +83,8 @@ export function MainWorkspace({
     currentTrack,
     isPlaying,
     lyrics,
+    liveStatus,
+    connectedPeers,
     playTrack,
     playListSequential,
     playListShuffled,
@@ -213,7 +221,7 @@ export function MainWorkspace({
             branchId: opts?.branchId,
           })
         }
-        className={`group flex items-center gap-3.5 px-3.5 py-2.5 rounded-[14px] transition-all ${
+        className={`group flex items-center gap-2.5 sm:gap-3.5 px-2.5 sm:px-3.5 py-2.5 rounded-[14px] transition-all ${
           isCurrent ? "bg-white/[0.07]" : "hover:bg-white/[0.04]"
         } ${editInfo && !editInfo.included ? "opacity-50 hover:opacity-80" : ""}`}
       >
@@ -306,11 +314,11 @@ export function MainWorkspace({
             {editInfo.included ? "Incluída" : "Oculta"}
           </button>
         ) : (
-          <div className="flex items-center gap-1 relative">
+          <div className="flex items-center gap-0.5 sm:gap-1 relative shrink-0">
             <button
               onClick={() => openTrackInMode(track, list, "video", sourceName)}
               title="Abrir Videoclipe no Palco"
-              className="p-2 rounded-lg text-[#8A8A93] opacity-0 group-hover:opacity-100 hover:text-[#F5F5F7] hover:bg-white/[0.08] transition-all cursor-pointer"
+              className="hidden sm:inline-flex p-2 rounded-lg text-[#8A8A93] opacity-0 group-hover:opacity-100 hover:text-[#F5F5F7] hover:bg-white/[0.08] transition-all cursor-pointer"
             >
               <PlaySquare className="w-4 h-4" />
             </button>
@@ -318,7 +326,7 @@ export function MainWorkspace({
             <button
               onClick={() => addToQueue(track)}
               title="Adicionar à fila"
-              className="p-2 rounded-lg text-[#8A8A93] opacity-0 group-hover:opacity-100 hover:text-[#F5F5F7] hover:bg-white/[0.08] transition-all cursor-pointer"
+              className="hidden sm:inline-flex p-2 rounded-lg text-[#8A8A93] opacity-0 group-hover:opacity-100 hover:text-[#F5F5F7] hover:bg-white/[0.08] transition-all cursor-pointer"
             >
               <ListPlus className="w-4 h-4" />
             </button>
@@ -327,7 +335,9 @@ export function MainWorkspace({
               onClick={() => toggleLike(track.id)}
               title={track.isLiked ? "Remover das Curtidas" : "Curtir"}
               className={`p-2 rounded-lg hover:bg-white/[0.08] transition-all cursor-pointer ${
-                track.isLiked ? "opacity-100" : "opacity-0 group-hover:opacity-100"
+                track.isLiked
+                  ? "opacity-100"
+                  : "hidden sm:inline-flex opacity-0 group-hover:opacity-100"
               }`}
             >
               <Heart
@@ -348,8 +358,8 @@ export function MainWorkspace({
                   branchId: opts?.branchId,
                 })
               }
-              title="Mais opções (ou clique com botão direito)"
-              className="p-2 rounded-lg text-[#8A8A93] opacity-0 group-hover:opacity-100 hover:text-[#F5F5F7] hover:bg-white/[0.08] transition-all cursor-pointer"
+              title="Mais opções"
+              className="p-2 rounded-lg text-[#8A8A93] opacity-100 md:opacity-0 md:group-hover:opacity-100 hover:text-[#F5F5F7] hover:bg-white/[0.08] transition-all cursor-pointer"
             >
               <MoreHorizontal className="w-4 h-4" />
             </button>
@@ -1012,27 +1022,184 @@ export function MainWorkspace({
   return (
     <div className="flex-1 flex flex-col min-w-0 bg-[#141418]/75 backdrop-blur-xl rounded-[24px] ring-1 ring-white/[0.08] overflow-hidden relative">
       {/* Frosted Header Bar */}
-      <header className="px-6 sm:px-8 py-4 flex items-center justify-between gap-4 border-b border-white/[0.06] bg-[#0A0A0C]/35 backdrop-blur-xl shrink-0 z-10">
+      <header className="px-3.5 sm:px-8 py-3 sm:py-4 flex items-center justify-between gap-2.5 sm:gap-4 border-b border-white/[0.06] bg-[#0A0A0C]/35 backdrop-blur-xl shrink-0 z-10">
+        <button
+          type="button"
+          onClick={() => onNavigate({ type: "home" })}
+          className="md:hidden shrink-0"
+          aria-label="Início Soundtrack"
+        >
+          <SoundtrackLogo size={26} showWordmark={false} />
+        </button>
+
         <form onSubmit={handleSearchSubmit} className="flex-1 max-w-md relative">
           <Search className="w-4 h-4 text-[#8A8A93] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Buscar músicas, raps de anime, artistas..."
-            className="w-full pl-10 pr-4 py-2 rounded-full bg-white/[0.05] hover:bg-white/[0.07] focus:bg-[#0A0A0C] ring-1 ring-white/[0.09] focus:ring-[#E11D48]/70 text-[13.5px] text-[#F5F5F7] placeholder:text-[#8A8A93] focus:outline-none transition-all"
+            placeholder="Buscar músicas, raps de anime..."
+            className="w-full pl-9 sm:pl-10 pr-3.5 py-2 rounded-full bg-white/[0.05] hover:bg-white/[0.07] focus:bg-[#0A0A0C] ring-1 ring-white/[0.09] focus:ring-[#E11D48]/70 text-[13px] sm:text-[13.5px] text-[#F5F5F7] placeholder:text-[#8A8A93] focus:outline-none transition-all"
           />
         </form>
 
-        <div className="hidden sm:flex items-center gap-2 text-[12px] font-medium text-[#8A8A93]">
-          <span className="w-1.5 h-1.5 rounded-full bg-[#E11D48]" />
-          <span>{greeting}</span>
+        <div className="flex items-center gap-2 shrink-0">
+          {connectedPeers.length > 0 ? (
+            <div
+              title={`Live Connection ativa com ${connectedPeers
+                .map((p) => p.deviceName)
+                .join(", ")}`}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/14 ring-1 ring-emerald-400/35 text-[11px] font-semibold text-emerald-300"
+            >
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse shrink-0" />
+              {connectedPeers[0].platform === "mobile" ? (
+                <Smartphone className="w-3.5 h-3.5 shrink-0 text-emerald-400 hidden xs:inline" />
+              ) : (
+                <Monitor className="w-3.5 h-3.5 shrink-0 text-emerald-400 hidden xs:inline" />
+              )}
+              <span className="truncate max-w-[92px] sm:max-w-[140px]">
+                {connectedPeers[0].deviceName}
+              </span>
+            </div>
+          ) : liveStatus === "connected" ? (
+            <div
+              title="Banco e sessão sincronizados na nuvem"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/[0.05] ring-1 ring-white/[0.09] text-[11px] font-medium text-[#8A8A93]"
+            >
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400/80 shrink-0" />
+              <span className="hidden sm:inline">{greeting}</span>
+              <span className="sm:hidden">Sync</span>
+            </div>
+          ) : (
+            <div className="hidden sm:flex items-center gap-2 text-[12px] font-medium text-[#8A8A93]">
+              <span className="w-1.5 h-1.5 rounded-full bg-[#E11D48]" />
+              <span>{greeting}</span>
+            </div>
+          )}
         </div>
       </header>
 
       {/* Main Content Scroll */}
-      <div className="flex-1 overflow-y-auto px-6 sm:px-8 py-7">
-        {activeView.type === "mental" ? (
+      <div className="flex-1 overflow-y-auto px-3.5 sm:px-8 py-4 sm:py-7">
+        {activeView.type === "library" ? (
+          <div className="space-y-6 pb-6">
+            <div className="flex items-end justify-between gap-3">
+              <div>
+                <p className="text-[11px] uppercase tracking-[0.14em] font-semibold text-[#FB7185] flex items-center gap-1.5">
+                  <Library className="w-3.5 h-3.5" /> Sincronizada na Nuvem
+                </p>
+                <h1 className="text-2xl sm:text-3xl font-bold tracking-[-0.03em] text-[#F5F5F7] mt-0.5">
+                  Sua Biblioteca
+                </h1>
+              </div>
+
+              {onOpenNewPlaylist && (
+                <button
+                  type="button"
+                  onClick={onOpenNewPlaylist}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-[#E11D48] hover:bg-[#BE123C] text-xs font-semibold text-white shadow-[0_8px_20px_rgba(225,29,72,0.3)] active:scale-95 transition-all cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" />
+                  Nova Playlist
+                </button>
+              )}
+            </div>
+
+            {/* Músicas Curtidas Featured Card */}
+            <div
+              onClick={() => onNavigate({ type: "liked" })}
+              className="p-4 sm:p-5 rounded-[22px] bg-gradient-to-br from-[#E11D48]/28 via-[#7F1D1D]/24 to-[#141418] ring-1 ring-[#E11D48]/30 flex items-center justify-between gap-3.5 cursor-pointer active:scale-[0.99] transition-transform"
+            >
+              <div className="flex items-center gap-3.5 min-w-0">
+                <div className="w-14 h-14 rounded-[14px] bg-gradient-to-br from-[#E11D48] to-[#7F1D1D] flex items-center justify-center shrink-0 shadow-lg ring-1 ring-white/15">
+                  <Heart className="w-6 h-6 text-white fill-white" />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-base font-bold text-[#F5F5F7] truncate">
+                    Músicas Curtidas
+                  </p>
+                  <p className="text-xs text-[#F5F5F7]/70 mt-0.5">
+                    {likedTracks.length} faixas salvas · Desktop & Mobile
+                  </p>
+                </div>
+              </div>
+
+              {likedTracks.length > 0 && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    playListSequential(likedTracks, "Músicas Curtidas");
+                  }}
+                  aria-label="Reproduzir Músicas Curtidas"
+                  className="w-10 h-10 rounded-full bg-[#E11D48] text-white flex items-center justify-center shadow-md shrink-0"
+                >
+                  <Play className="w-4 h-4 fill-current ml-0.5" />
+                </button>
+              )}
+            </div>
+
+            {/* Playlists List */}
+            <div className="space-y-2.5">
+              <p className="text-xs font-semibold uppercase tracking-[0.12em] text-[#8A8A93] px-1">
+                Playlists ({playlists.length})
+              </p>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                {playlists.map((pl) => (
+                  <div
+                    key={pl.id}
+                    onClick={() => onNavigate({ type: "playlist", id: pl.id })}
+                    className="p-3 rounded-[18px] bg-white/[0.04] hover:bg-white/[0.07] ring-1 ring-white/[0.08] flex items-center justify-between gap-3 cursor-pointer active:scale-[0.99] transition-all"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <img
+                        src={pl.coverUrl || "/assets/logos/app-icon.jpg"}
+                        alt={pl.name}
+                        className="w-13 h-13 rounded-[12px] object-cover aspect-square shrink-0 ring-1 ring-white/[0.1]"
+                      />
+                      <div className="min-w-0">
+                        <p className="text-[14.5px] font-bold text-[#F5F5F7] truncate">
+                          {pl.name}
+                        </p>
+                        <p className="text-xs text-[#8A8A93] mt-0.5 truncate">
+                          {pl.tracks.length} faixas
+                        </p>
+                        {pl.branches && pl.branches.length > 0 && (
+                          <div className="flex flex-wrap items-center gap-1 mt-1">
+                            {pl.branches.map((br) => (
+                              <span
+                                key={br.id}
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#E11D48]/15 ring-1 ring-[#E11D48]/35 text-[10px] font-semibold text-[#FB7185]"
+                              >
+                                <GitBranch className="w-2.5 h-2.5" />
+                                {br.name}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    {pl.tracks.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          playListSequential(pl.tracks, pl.name);
+                        }}
+                        aria-label={`Reproduzir ${pl.name}`}
+                        className="w-9 h-9 rounded-full bg-white/[0.08] hover:bg-[#E11D48] text-[#F5F5F7] flex items-center justify-center shrink-0 transition-colors"
+                      >
+                        <Play className="w-4 h-4 fill-current ml-0.5" />
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        ) : activeView.type === "mental" ? (
           <MentalSpaceView />
         ) : activeView.type === "stats" ? (
           <StatsView />

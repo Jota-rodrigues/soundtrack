@@ -66,8 +66,8 @@ function ReorderableQueueRow({
         </div>
       </button>
 
-      {/* Quick up/down/remove buttons on hover */}
-      <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity shrink-0">
+      {/* Quick up/down/remove buttons on hover (always visible on mobile touch) */}
+      <div className="flex items-center gap-0.5 opacity-100 md:opacity-0 md:group-hover:opacity-100 transition-opacity shrink-0">
         <button
           type="button"
           disabled={isFirst}
@@ -306,7 +306,7 @@ export function QueuePanel() {
             transition={{ type: "spring", stiffness: 340, damping: 30 }}
             className={`${
               useOverlayDrawer ? "flex" : "flex xl:hidden"
-            } fixed right-3 top-3 bottom-[96px] w-[336px] max-w-[calc(100vw-24px)] z-50 flex-col bg-[#141418]/95 backdrop-blur-2xl rounded-[24px] ring-1 ring-white/[0.14] shadow-[0_24px_80px_rgba(0,0,0,0.85)] p-4 overflow-hidden`}
+            } fixed right-2.5 sm:right-3 top-[max(0.75rem,env(safe-area-inset-top))] bottom-[max(5.5rem,env(safe-area-inset-bottom))] w-[340px] max-w-[calc(100vw-20px)] z-[75] flex-col bg-[#141418]/97 backdrop-blur-2xl rounded-[24px] ring-1 ring-white/[0.14] shadow-[0_24px_80px_rgba(0,0,0,0.88)] p-4 overflow-hidden`}
           >
             {panelContent}
           </motion.aside>

@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from "next/server";
+import { connection, NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { resolveAlbumArtwork } from "@/lib/artwork";
 import {
@@ -9,6 +9,7 @@ import { resolveSpotifyTrackUrl } from "@/lib/spotify-import";
 import { searchYouTube } from "@/lib/youtube";
 
 export async function GET() {
+  await connection();
   const playlists = await fetchAllSerializedPlaylists();
   return NextResponse.json({ playlists });
 }

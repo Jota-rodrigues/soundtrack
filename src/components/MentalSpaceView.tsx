@@ -8,14 +8,34 @@ import type { MentalNoteItem } from "@/lib/types";
 const STORAGE_KEY = "st_mental_space_v1";
 const COMPLETED_WAVE_1_KEY = "st_mental_space_wave1_done";
 const COMPLETED_WAVE_2_KEY = "st_mental_space_wave2_done";
+const COMPLETED_WAVE_3_KEY = "st_mental_space_wave3_done";
 const COMPLETED_WAVE_1_IDS = new Set([
   "branching-playlists-1",
   "shuffle-play-playlist-1",
   "context-menu-track-1",
 ]);
 const COMPLETED_WAVE_2_IDS = new Set(["desktop-app-1"]);
+const COMPLETED_WAVE_3_IDS = new Set(["mobile-app-1"]);
 
 const DEFAULT_NOTES: MentalNoteItem[] = [
+  {
+    id: "soundtrack-connect-1",
+    title: "Trocar Dispositivo (Soundtrack Connect)",
+    tag: "Próxima Feature",
+    description:
+      'Inspirada no menu "Connect" do Spotify, listando os dispositivos ativos com o Soundtrack aberto (como Desktop e Galaxy A03 Core). Quando ambos os aparelhos estiverem abertos, permite escolher em qual dispositivo o áudio da faixa deve sair (Desktop ou Mobile) e controlar toda a reprodução remotamente pelo outro aparelho.',
+    example:
+      'Exemplo prático: Ouvindo no fone pelo Galaxy A03 Core e chegando no PC — basta tocar no ícone de Dispositivos e transferir a saída de áudio para o Desktop instantaneamente, continuando a usar o celular na cama/sofá como controle remoto (play/pause, fila, busca e minutagem).',
+    createdAt: "2026-12-27",
+  },
+  {
+    id: "mobile-app-1",
+    title: "Versão mobile do Soundtrack (APK) & Live Connection",
+    tag: "Concluído",
+    description:
+      "Banco de dados unificado no Supabase PostgreSQL (Desktop = Mobile), sincronização em tempo real (Live Connection via Supabase Realtime Broadcast + Presence com continuidade de sessão), layout mobile touch-first com Biblioteca, Mini-Player e Palco vertical, e APK Android com reprodução em segundo plano e controles na barra de notificação/tela de bloqueio.",
+    createdAt: "2026-12-27",
+  },
   {
     id: "branching-playlists-1",
     title: "Ramificação de Playlist (Playlist Branching / Filtro Interno)",
@@ -50,14 +70,6 @@ const DEFAULT_NOTES: MentalNoteItem[] = [
       "Aplicativo desktop Electron com janela própria sem bordas (barra de título integrada), ícone na barra de tarefas e bandeja do sistema, controles na prévia da barra de tarefas do Windows, atalhos globais de teclas de mídia, MediaSession API e empacotamento standalone com instalador Windows (.exe).",
     createdAt: "2026-12-27",
   },
-  {
-    id: "mobile-app-1",
-    title: "Versão mobile do Soundtrack (APK)",
-    tag: "Próxima Feature",
-    description:
-      "Criar a versão mobile com .apk para Android. Caminho provável: PWA instalável primeiro, depois empacotar com Capacitor (ou TWA) para gerar o APK, com reprodução em segundo plano e layout responsivo de toque.",
-    createdAt: "2026-12-27",
-  },
 ];
 
 export function MentalSpaceView() {
@@ -73,16 +85,27 @@ export function MentalSpaceView() {
       const raw = localStorage.getItem(STORAGE_KEY);
       const wave1Migrated = localStorage.getItem(COMPLETED_WAVE_1_KEY) === "1";
       const wave2Migrated = localStorage.getItem(COMPLETED_WAVE_2_KEY) === "1";
+      const wave3Migrated = localStorage.getItem(COMPLETED_WAVE_3_KEY) === "1";
       if (raw) {
         const parsed = JSON.parse(raw) as MentalNoteItem[];
         if (Array.isArray(parsed) && parsed.length > 0) {
           const savedIds = new Set(parsed.map((n) => n.id));
           const missingDefaults = DEFAULT_NOTES.filter((d) => !savedIds.has(d.id));
-          const merged = [...parsed, ...missingDefaults].map((n) => {
+          const merged = [...missingDefaults, ...parsed].map((n) => {
             const shouldMarkDone =
               (!wave1Migrated && COMPLETED_WAVE_1_IDS.has(n.id)) ||
-              (!wave2Migrated && COMPLETED_WAVE_2_IDS.has(n.id));
-            return shouldMarkDone ? { ...n, tag: "Concluído" as const } : n;
+              (!wave2Migrated && COMPLETED_WAVE_2_IDS.has(n.id)) ||
+              (!wave3Migrated && COMPLETED_WAVE_3_IDS.has(n.id));
+            if (shouldMarkDone) {
+              const latestDef = DEFAULT_NOTES.find((d) => d.id === n.id);
+              return {
+                ...n,
+                title: latestDef?.title ?? n.title,
+                description: latestDef?.description ?? n.description,
+                tag: "Concluído" as const,
+              };
+            }
+            return n;
           });
           setNotes(merged);
         }
@@ -92,6 +115,9 @@ export function MentalSpaceView() {
       }
       if (!wave2Migrated) {
         localStorage.setItem(COMPLETED_WAVE_2_KEY, "1");
+      }
+      if (!wave3Migrated) {
+        localStorage.setItem(COMPLETED_WAVE_3_KEY, "1");
       }
     } catch {
       // ignore storage error

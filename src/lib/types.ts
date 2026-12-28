@@ -52,3 +52,10 @@ export interface MentalNoteItem {
   example?: string;
   createdAt: string;
 }
+
+export interface LivePeerDevice {
+  deviceId: string;
+  deviceName: string;
+  platform: "desktop" | "mobile" | "web";
+  onlineAt: string;
+}

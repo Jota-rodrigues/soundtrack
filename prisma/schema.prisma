@@ -3,7 +3,7 @@ generator client {
 }
 
 datasource db {
-  provider = "sqlite"
+  provider = "postgresql"
   url      = env("DATABASE_URL")
 }
 
@@ -93,4 +93,24 @@ model PlayEvent {
   listenedSec Int      @default(0)
   mode        String   @default("audio") // "audio" | "video" | "split"
   completed   Boolean  @default(false)
+}
+
+model PlaybackSession {
+  id                String   @id @default("global")
+  currentTrackId    String?
+  currentYoutubeId  String?
+  queueJson         String   @default("[]")
+  queueSourceName   String   @default("Catálogo")
+  historyJson       String   @default("[]")
+  isPlaying         Boolean  @default(false)
+  positionSec       Float    @default(0)
+  durationSec       Float    @default(0)
+  shuffle           Boolean  @default(false)
+  repeat            String   @default("off")
+  activeDeviceId    String?
+  activeDeviceName  String?
+  activePlatform    String?
+  seq               Int      @default(0)
+  positionUpdatedAt DateTime @default(now())
+  updatedAt         DateTime @updatedAt
 }

@@ -40,10 +40,16 @@ export function TrackContextMenu() {
   } = usePlayer();
 
   const menuRef = useRef<HTMLDivElement | null>(null);
-  const [pos, setPos] = useState<{ x: number; y: number; flipSubmenuLeft: boolean }>({
+  const [pos, setPos] = useState<{
+    x: number;
+    y: number;
+    flipSubmenuLeft: boolean;
+    isMobileSheet: boolean;
+  }>({
     x: 0,
     y: 0,
     flipSubmenuLeft: false,
+    isMobileSheet: false,
   });
   const [submenuOpen, setSubmenuOpen] = useState(false);
   const [creatingPlaylist, setCreatingPlaylist] = useState(false);
@@ -62,6 +68,10 @@ export function TrackContextMenu() {
     const estimatedHeight = 360;
     const vw = window.innerWidth;
     const vh = window.innerHeight;
+    if (vw < 640) {
+      setPos({ x: 12, y: 12, flipSubmenuLeft: false, isMobileSheet: true });
+      return;
+    }
 
     const actualHeight = menuRef.current?.offsetHeight || estimatedHeight;
 
@@ -76,27 +86,33 @@ export function TrackContextMenu() {
     }
 
     const flipSubmenuLeft = x + menuWidth + submenuWidth + 20 > vw;
-    setPos({ x, y, flipSubmenuLeft });
+    setPos({ x, y, flipSubmenuLeft, isMobileSheet: false });
   }, [contextMenuState]);
 
   useEffect(() => {
     if (!contextMenuState) return;
 
-    const onPointerDown = (e: MouseEvent) => {
+    const onPointerDown = (e: PointerEvent) => {
       if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
         closeTrackContextMenu();
       }
     };
-    const onResizeOrScroll = () => closeTrackContextMenu();
+    const onResize = () => closeTrackContextMenu();
+    const onScroll = (e: Event) => {
+      if (menuRef.current && menuRef.current.contains(e.target as Node)) {
+        return;
+      }
+      closeTrackContextMenu();
+    };
 
-    window.addEventListener("mousedown", onPointerDown);
-    window.addEventListener("resize", onResizeOrScroll);
-    window.addEventListener("scroll", onResizeOrScroll, true);
+    window.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("resize", onResize);
+    window.addEventListener("scroll", onScroll, true);
 
     return () => {
-      window.removeEventListener("mousedown", onPointerDown);
-      window.removeEventListener("resize", onResizeOrScroll);
-      window.removeEventListener("scroll", onResizeOrScroll, true);
+      window.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("resize", onResize);
+      window.removeEventListener("scroll", onScroll, true);
     };
   }, [contextMenuState, closeTrackContextMenu]);
 
@@ -119,20 +135,47 @@ export function TrackContextMenu() {
 
   return (
     <>
-      {/* Global Context Menu */}
+      {/* Global Context Menu (Desktop Popover / Mobile Touch Action Sheet) */}
       <AnimatePresence>
         {contextMenuState && liveTrack && (
-          <motion.div
-            ref={menuRef}
-            key="track-context-menu"
-            initial={{ opacity: 0, scale: 0.95, y: -4 }}
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.96, y: -4 }}
-            transition={{ duration: 0.14, ease: [0.22, 1, 0.36, 1] }}
-            onContextMenu={(e) => e.preventDefault()}
-            style={{ left: pos.x, top: pos.y }}
-            className="fixed z-[90] w-[264px] rounded-[18px] bg-[#141418]/96 backdrop-blur-2xl ring-1 ring-white/[0.13] shadow-[0_24px_70px_rgba(0,0,0,0.88)] p-1.5 text-[#F5F5F7] select-none"
-          >
+          <>
+            {pos.isMobileSheet && (
+              <motion.div
+                key="track-context-backdrop"
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                onClick={closeTrackContextMenu}
+                className="fixed inset-0 z-[89] bg-black/60 backdrop-blur-[2px]"
+              />
+            )}
+            <motion.div
+              ref={menuRef}
+              key="track-context-menu"
+              initial={
+                pos.isMobileSheet
+                  ? { opacity: 0, y: 36 }
+                  : { opacity: 0, scale: 0.95, y: -4 }
+              }
+              animate={
+                pos.isMobileSheet
+                  ? { opacity: 1, y: 0 }
+                  : { opacity: 1, scale: 1, y: 0 }
+              }
+              exit={
+                pos.isMobileSheet
+                  ? { opacity: 0, y: 36 }
+                  : { opacity: 0, scale: 0.96, y: -4 }
+              }
+              transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+              onContextMenu={(e) => e.preventDefault()}
+              style={pos.isMobileSheet ? undefined : { left: pos.x, top: pos.y }}
+              className={
+                pos.isMobileSheet
+                  ? "fixed z-[90] left-3 right-3 bottom-[max(0.75rem,env(safe-area-inset-bottom))] max-h-[80dvh] overflow-y-auto rounded-[22px] bg-[#16161C]/98 backdrop-blur-2xl ring-1 ring-white/[0.15] shadow-[0_24px_70px_rgba(0,0,0,0.92)] p-2 text-[#F5F5F7] select-none"
+                  : "fixed z-[90] w-[264px] rounded-[18px] bg-[#141418]/96 backdrop-blur-2xl ring-1 ring-white/[0.13] shadow-[0_24px_70px_rgba(0,0,0,0.88)] p-1.5 text-[#F5F5F7] select-none"
+              }
+            >
             {/* Track Preview Header */}
             <div className="flex items-center gap-2.5 px-2.5 py-2 mb-1 border-b border-white/[0.07]">
               <img
@@ -153,9 +196,11 @@ export function TrackContextMenu() {
             {/* 1. Adicionar a uma playlist (Submenu) */}
             <div
               className="relative"
-              onMouseEnter={() => setSubmenuOpen(true)}
+              onMouseEnter={() => {
+                if (!pos.isMobileSheet) setSubmenuOpen(true);
+              }}
               onMouseLeave={() => {
-                if (!creatingPlaylist) setSubmenuOpen(false);
+                if (!pos.isMobileSheet && !creatingPlaylist) setSubmenuOpen(false);
               }}
             >
               <button
@@ -177,13 +222,17 @@ export function TrackContextMenu() {
               <AnimatePresence>
                 {submenuOpen && (
                   <motion.div
-                    initial={{ opacity: 0, x: pos.flipSubmenuLeft ? 6 : -6 }}
-                    animate={{ opacity: 1, x: 0 }}
-                    exit={{ opacity: 0, x: pos.flipSubmenuLeft ? 6 : -6 }}
+                    initial={{ opacity: 0, y: pos.isMobileSheet ? -4 : 0 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0 }}
                     transition={{ duration: 0.12 }}
-                    className={`absolute top-0 ${
-                      pos.flipSubmenuLeft ? "right-full mr-1.5" : "left-full ml-1.5"
-                    } w-[238px] max-h-[310px] overflow-y-auto rounded-[16px] bg-[#141418]/98 backdrop-blur-2xl ring-1 ring-white/[0.13] shadow-[0_24px_70px_rgba(0,0,0,0.9)] p-1.5 z-[95]`}
+                    className={
+                      pos.isMobileSheet
+                        ? "mt-1 mb-1.5 w-full max-h-[220px] overflow-y-auto rounded-[14px] bg-[#0E0E12] ring-1 ring-white/[0.1] p-1.5"
+                        : `absolute top-0 ${
+                            pos.flipSubmenuLeft ? "right-full mr-1.5" : "left-full ml-1.5"
+                          } w-[238px] max-h-[310px] overflow-y-auto rounded-[16px] bg-[#141418]/98 backdrop-blur-2xl ring-1 ring-white/[0.13] shadow-[0_24px_70px_rgba(0,0,0,0.9)] p-1.5 z-[95]`
+                    }
                   >
                     {!creatingPlaylist ? (
                       <button
@@ -446,7 +495,8 @@ export function TrackContextMenu() {
                 )}
               </>
             )}
-          </motion.div>
+            </motion.div>
+          </>
         )}
       </AnimatePresence>
 

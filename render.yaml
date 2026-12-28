@@ -11,5 +11,11 @@ services:
         value: production
       - key: RENDER
         value: "true"
+      - key: NEXT_PUBLIC_SUPABASE_URL
+        value: "https://loaaulihkvknzmfbgfam.supabase.co"
+      - key: NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY
+        value: "sb_publishable_iYzNF8PH5fV-NRqeGI7uYA_Z8YSx96c"
+      - key: NEXT_PUBLIC_REMOTE_APP_URL
+        value: "https://soundtrack-api-cqvk.onrender.com"
       - key: DATABASE_URL
         sync: false

@@ -8,6 +8,7 @@ import { SoundtrackLogo } from "./SoundtrackLogo";
 export type AppView =
   | { type: "home" }
   | { type: "search" }
+  | { type: "library" }
   | { type: "stats" }
   | { type: "mental" }
   | { type: "liked" }

@@ -10,12 +10,21 @@ import React, {
   useState,
 } from "react";
 import type {
+  LivePeerDevice,
   LyricsData,
   PlaylistItem,
   QueueEntry,
   StageMode,
   TrackItem,
 } from "@/lib/types";
+import {
+  createLiveConnection,
+  getLocalDeviceIdentity,
+  type LiveCatalogPayload,
+  type LiveConnectionHandle,
+  type LivePlaybackPayload,
+  type LiveSyncReason,
+} from "@/lib/supabase-realtime";
 
 declare global {
   interface Window {
@@ -216,6 +225,10 @@ interface PlayerContextValue {
   ) => Promise<void>;
   deleteBranch: (playlistId: string, branchId: string) => Promise<void>;
   refreshLyrics: (customUrl?: string, manualText?: string) => Promise<boolean>;
+  liveStatus: "connecting" | "connected" | "offline";
+  connectedPeers: LivePeerDevice[];
+  activeDeviceName: string | null;
+  localDeviceName: string;
   ytHostRef: React.RefObject<HTMLDivElement | null>;
 }
 
@@ -244,9 +257,26 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [contextMenuState, setContextMenuState] =
     useState<TrackContextMenuState | null>(null);
+  const [liveStatus, setLiveStatus] = useState<"connecting" | "connected" | "offline">(
+    "connecting"
+  );
+  const [connectedPeers, setConnectedPeers] = useState<LivePeerDevice[]>([]);
+  const [activeDeviceName, setActiveDeviceName] = useState<string | null>(null);
+  const [localDeviceName, setLocalDeviceName] = useState<string>("Soundtrack");
 
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const sourceListRef = useRef<TrackItem[]>([]);
+  const liveHandleRef = useRef<LiveConnectionHandle | null>(null);
+  const syncSeqRef = useRef<number>(1);
+  const suppressBroadcastUntilRef = useRef<number>(0);
+  const activeLeaderIdRef = useRef<string | null>(null);
+  const connectedPeersRef = useRef<LivePeerDevice[]>([]);
+  connectedPeersRef.current = connectedPeers;
+  const lastRemoteSeqByDeviceRef = useRef<Map<string, number>>(new Map());
+  const cloudPersistTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const hydratedFromCloudRef = useRef<boolean>(false);
+  const historyRef = useRef<TrackItem[]>([]);
+  historyRef.current = history;
 
   const showToast = useCallback((msg: string) => {
     setToastMessage(msg);
@@ -422,6 +452,17 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     const sec = Math.floor(listenedAccRef.current);
     listenedAccRef.current = 0;
     if (!trackId || sec < 3) return;
+
+    // Avoid double-counting listening stats when two connected devices mirror the same session
+    const localId = getLocalDeviceIdentity().deviceId;
+    if (
+      connectedPeersRef.current.length > 0 &&
+      activeLeaderIdRef.current &&
+      activeLeaderIdRef.current !== localId
+    ) {
+      return;
+    }
+
     const mode =
       stageModeRef.current === "video"
         ? "video"
@@ -434,23 +475,281 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ trackId, listenedSec: sec, mode, completed }),
       });
+      window.dispatchEvent(new CustomEvent("st-stats-updated"));
+      liveHandleRef.current?.broadcastCatalog({ kind: "stats_updated" });
     } catch {
       // ignore telemetry failure
     }
   }, []);
 
-  // Bootstrap initial catalog
+  const persistCloudPlaybackState = useCallback(
+    (
+      overrides?: Partial<{
+        currentTrack: TrackItem | null;
+        queue: TrackItem[];
+        history: TrackItem[];
+        queueSourceName: string;
+        isPlaying: boolean;
+        positionSec: number;
+        durationSec: number;
+        shuffle: boolean;
+        repeat: "off" | "all" | "one";
+        seq: number;
+      }>,
+      immediate = false
+    ) => {
+      const identity = getLocalDeviceIdentity();
+      const track =
+        overrides?.currentTrack !== undefined
+          ? overrides.currentTrack
+          : currentTrackRef.current;
+      if (!track) return;
+
+      const body = {
+        currentTrack: track,
+        queue: (overrides?.queue ?? queueRef.current).slice(0, 140),
+        history: (overrides?.history ?? historyRef.current).slice(0, 25),
+        queueSourceName: overrides?.queueSourceName ?? queueSourceRef.current,
+        isPlaying:
+          overrides?.isPlaying !== undefined
+            ? overrides.isPlaying
+            : isPlayingRef.current,
+        positionSec:
+          overrides?.positionSec !== undefined
+            ? overrides.positionSec
+            : currentTimeRef.current,
+        durationSec:
+          overrides?.durationSec !== undefined
+            ? overrides.durationSec
+            : durationRef.current || track.durationSec || 0,
+        shuffle:
+          overrides?.shuffle !== undefined ? overrides.shuffle : shuffleRef.current,
+        repeat: overrides?.repeat ?? repeatRef.current,
+        deviceId: identity.deviceId,
+        deviceName: identity.deviceName,
+        platform: identity.platform,
+        seq: overrides?.seq ?? syncSeqRef.current,
+      };
+
+      const sendNow = () => {
+        fetch("/api/playback-state", {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+          keepalive: true,
+        }).catch(() => {});
+      };
+
+      if (cloudPersistTimerRef.current) {
+        clearTimeout(cloudPersistTimerRef.current);
+        cloudPersistTimerRef.current = null;
+      }
+
+      if (immediate) {
+        sendNow();
+      } else {
+        cloudPersistTimerRef.current = setTimeout(sendNow, 350);
+      }
+    },
+    []
+  );
+
+  const emitLiveSync = useCallback(
+    (
+      reason: LiveSyncReason,
+      overrides?: Partial<{
+        currentTrack: TrackItem | null;
+        queue: TrackItem[];
+        history: TrackItem[];
+        queueSourceName: string;
+        isPlaying: boolean;
+        positionSec: number;
+        durationSec: number;
+        shuffle: boolean;
+        repeat: "off" | "all" | "one";
+      }>,
+      persistToCloud = true
+    ) => {
+      if (Date.now() < suppressBroadcastUntilRef.current && reason !== "peer_welcome") {
+        return;
+      }
+      const track =
+        overrides?.currentTrack !== undefined
+          ? overrides.currentTrack
+          : currentTrackRef.current;
+      if (!track) return;
+
+      const identity = getLocalDeviceIdentity();
+      if (reason !== "heartbeat" && reason !== "peer_welcome") {
+        activeLeaderIdRef.current = identity.deviceId;
+        setActiveDeviceName(identity.deviceName);
+      }
+
+      const seq = ++syncSeqRef.current;
+      const includeFullQueue =
+        reason === "track_change" ||
+        reason === "queue_change" ||
+        reason === "settings_change" ||
+        reason === "peer_welcome";
+
+      const resolvedPlaying =
+        overrides?.isPlaying !== undefined ? overrides.isPlaying : isPlayingRef.current;
+      const resolvedPosition =
+        overrides?.positionSec !== undefined
+          ? overrides.positionSec
+          : playerRef.current?.getCurrentTime?.() ?? currentTimeRef.current;
+      const resolvedDuration =
+        overrides?.durationSec !== undefined
+          ? overrides.durationSec
+          : durationRef.current || track.durationSec || 0;
+      const resolvedQueue = overrides?.queue ?? queueRef.current;
+      const resolvedHistory = overrides?.history ?? historyRef.current;
+      const resolvedSource = overrides?.queueSourceName ?? queueSourceRef.current;
+      const resolvedShuffle =
+        overrides?.shuffle !== undefined ? overrides.shuffle : shuffleRef.current;
+      const resolvedRepeat = overrides?.repeat ?? repeatRef.current;
+
+      liveHandleRef.current?.broadcastPlayback({
+        reason,
+        seq,
+        currentTrack: track,
+        ...(includeFullQueue
+          ? {
+              queue: resolvedQueue.slice(0, 120),
+              history: resolvedHistory.slice(0, 20),
+            }
+          : {}),
+        queueSourceName: resolvedSource,
+        isPlaying: resolvedPlaying,
+        positionSec: Math.max(0, resolvedPosition),
+        durationSec: resolvedDuration,
+        shuffle: resolvedShuffle,
+        repeat: resolvedRepeat,
+      });
+
+      if (persistToCloud) {
+        persistCloudPlaybackState(
+          {
+            currentTrack: track,
+            queue: resolvedQueue,
+            history: resolvedHistory,
+            queueSourceName: resolvedSource,
+            isPlaying: resolvedPlaying,
+            positionSec: Math.max(0, resolvedPosition),
+            durationSec: resolvedDuration,
+            shuffle: resolvedShuffle,
+            repeat: resolvedRepeat,
+            seq,
+          },
+          reason === "track_change" || reason === "play_pause" || reason === "seek"
+        );
+      }
+    },
+    [persistCloudPlaybackState]
+  );
+
+  // Bootstrap initial catalog + hydrate cloud PlaybackSession for cross-device continuity
   useEffect(() => {
     let active = true;
-    fetch("/api/bootstrap")
-      .then((r) => r.json())
-      .then((data) => {
-        if (!active) return;
-        if (Array.isArray(data.tracks)) {
-          setTracks(data.tracks);
+    setLocalDeviceName(getLocalDeviceIdentity().deviceName);
 
+    Promise.all([
+      fetch("/api/bootstrap").then((r) => r.json()),
+      fetch(`/api/playback-state?t=${Date.now()}`)
+        .then((r) => (r.ok ? r.json() : { session: null }))
+        .catch(() => ({ session: null })),
+    ])
+      .then(([data, cloudData]) => {
+        if (!active) return;
+        const catalogTracks: TrackItem[] = Array.isArray(data.tracks) ? data.tracks : [];
+        if (catalogTracks.length > 0) {
+          setTracks(catalogTracks);
+        }
+
+        const cloudSession = cloudData?.session;
+        if (
+          cloudSession?.currentTrack &&
+          isValidYouTubeId(cloudSession.currentTrack.youtubeId) &&
+          !hydratedFromCloudRef.current
+        ) {
+          hydratedFromCloudRef.current = true;
+          restoredFromStorageRef.current = true;
+          suppressBroadcastUntilRef.current = Date.now() + 1200;
+
+          const freshTrack =
+            catalogTracks.find(
+              (t) =>
+                t.id === cloudSession.currentTrack.id ||
+                t.youtubeId === cloudSession.currentTrack.youtubeId
+            ) ?? (cloudSession.currentTrack as TrackItem);
+
+          setCurrentTrack(freshTrack);
+          lastTrackIdRef.current = freshTrack.id;
+
+          if (typeof cloudSession.seq === "number" && cloudSession.seq > syncSeqRef.current) {
+            syncSeqRef.current = cloudSession.seq;
+          }
+          if (cloudSession.activeDeviceId) {
+            activeLeaderIdRef.current = cloudSession.activeDeviceId;
+          }
+          if (cloudSession.activeDeviceName) {
+            setActiveDeviceName(cloudSession.activeDeviceName);
+          }
+
+          const cloudPos = Math.max(0, Number(cloudSession.positionSec) || 0);
+          setCurrentTime(cloudPos);
+          resumeSeekSecRef.current = cloudPos;
+          setDuration(cloudSession.durationSec || freshTrack.durationSec || 0);
+
+          if (Array.isArray(cloudSession.queue)) {
+            setQueueEntries(toQueueEntries(cloudSession.queue));
+            sourceListRef.current = [freshTrack, ...cloudSession.queue];
+          }
+          if (Array.isArray(cloudSession.history)) {
+            setHistory(cloudSession.history);
+          }
+          if (cloudSession.queueSourceName) {
+            setQueueSourceName(cloudSession.queueSourceName);
+          }
+          if (typeof cloudSession.shuffle === "boolean") {
+            setShuffle(cloudSession.shuffle);
+            shuffleRef.current = cloudSession.shuffle;
+          }
+          if (cloudSession.repeat) {
+            setRepeat(cloudSession.repeat);
+            repeatRef.current = cloudSession.repeat;
+          }
+
+          // Auto-play immediately if the cloud session is actively playing (updated within 3 minutes)
+          const recentlyActive =
+            Boolean(cloudSession.isPlaying) &&
+            typeof cloudSession.updatedAtMs === "number" &&
+            (cloudData.serverNowMs || Date.now()) - cloudSession.updatedAtMs < 180_000;
+
+          if (playerRef.current && playerReadyRef.current) {
+            loadedVideoIdRef.current = freshTrack.youtubeId;
+            if (recentlyActive) {
+              playerRef.current.loadVideoById({
+                videoId: freshTrack.youtubeId,
+                startSeconds: Math.floor(cloudPos),
+              });
+              playerRef.current.playVideo();
+            } else {
+              playerRef.current.cueVideoById({
+                videoId: freshTrack.youtubeId,
+                startSeconds: Math.floor(cloudPos),
+              });
+            }
+          } else {
+            pendingActionRef.current = {
+              videoId: freshTrack.youtubeId,
+              autoplay: recentlyActive,
+              startSeconds: Math.floor(cloudPos),
+            };
+          }
+        } else if (catalogTracks.length > 0) {
           if (restoredFromStorageRef.current && currentTrackRef.current) {
-            const fresh = (data.tracks as TrackItem[]).find(
+            const fresh = catalogTracks.find(
               (t) =>
                 t.id === currentTrackRef.current?.id ||
                 t.youtubeId === currentTrackRef.current?.youtubeId
@@ -459,12 +758,12 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
               setCurrentTrack(fresh);
               lastTrackIdRef.current = fresh.id;
             }
-          } else if (data.tracks.length > 0 && !currentTrackRef.current) {
-            const first = data.tracks[0] as TrackItem;
-            sourceListRef.current = data.tracks;
+          } else if (!currentTrackRef.current) {
+            const first = catalogTracks[0];
+            sourceListRef.current = catalogTracks;
             setCurrentTrack(first);
             setDuration(first.durationSec || 0);
-            setQueueEntries(toQueueEntries(data.tracks.slice(1, 40)));
+            setQueueEntries(toQueueEntries(catalogTracks.slice(1, 40)));
             setQueueSourceName("Catálogo");
 
             if (isValidYouTubeId(first.youtubeId)) {
@@ -481,6 +780,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
             }
           }
         }
+
         if (Array.isArray(data.playlists)) {
           setPlaylists(
             (data.playlists as PlaylistItem[]).map((p) => ({
@@ -786,8 +1086,16 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       }
 
       loadAndPlayVideo(firstTrack.youtubeId, 0);
+      emitLiveSync("track_change", {
+        currentTrack: firstTrack,
+        queue: upcomingTracks,
+        queueSourceName: sourceName ?? queueSourceRef.current,
+        isPlaying: true,
+        positionSec: 0,
+        durationSec: firstTrack.durationSec || 0,
+      });
     },
-    [flushPlayEvent, loadAndPlayVideo]
+    [flushPlayEvent, loadAndPlayVideo, emitLiveSync]
   );
 
   const playTrack = useCallback(
@@ -816,6 +1124,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       resumeSeekSecRef.current = 0;
       lastTrackIdRef.current = track.id;
       setCurrentTrack(track);
+      setTracks((prev) => (prev.some((t) => t.id === track.id) ? prev : [track, ...prev]));
       setCurrentTime(0);
       setDuration(track.durationSec || 0);
 
@@ -829,8 +1138,16 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         setIsNowPlayingOpen(true);
       }
       loadAndPlayVideo(track.youtubeId, 0);
+      emitLiveSync("track_change", {
+        currentTrack: track,
+        queue: upcoming ?? queueRef.current,
+        queueSourceName: sourceName ?? queueSourceRef.current,
+        isPlaying: true,
+        positionSec: 0,
+        durationSec: track.durationSec || 0,
+      });
     },
-    [flushPlayEvent, loadAndPlayVideo]
+    [flushPlayEvent, loadAndPlayVideo, emitLiveSync]
   );
 
   const playListSequential = useCallback(
@@ -878,39 +1195,68 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       setCurrentTime(0);
       setDuration(chosen.durationSec || 0);
       loadAndPlayVideo(chosen.youtubeId, 0);
+      emitLiveSync("track_change", {
+        currentTrack: chosen,
+        queue: remaining.map((e) => e.track),
+        isPlaying: true,
+        positionSec: 0,
+        durationSec: chosen.durationSec || 0,
+      });
     },
-    [queueEntries, currentTrack, flushPlayEvent, loadAndPlayVideo]
+    [queueEntries, currentTrack, flushPlayEvent, loadAndPlayVideo, emitLiveSync]
   );
 
-  const reorderQueue = useCallback((newEntries: QueueEntry[]) => {
-    setQueueEntries(newEntries);
-  }, []);
+  const reorderQueue = useCallback(
+    (newEntries: QueueEntry[]) => {
+      setQueueEntries(newEntries);
+      emitLiveSync("queue_change", {
+        queue: newEntries.map((e) => e.track),
+      });
+    },
+    [emitLiveSync]
+  );
 
-  const moveQueueEntry = useCallback((uid: string, direction: "up" | "down") => {
-    setQueueEntries((prev) => {
-      const idx = prev.findIndex((e) => e.uid === uid);
-      if (idx < 0) return prev;
-      const targetIdx = direction === "up" ? idx - 1 : idx + 1;
-      if (targetIdx < 0 || targetIdx >= prev.length) return prev;
-      const copy = [...prev];
-      const [item] = copy.splice(idx, 1);
-      copy.splice(targetIdx, 0, item);
-      return copy;
-    });
-  }, []);
+  const moveQueueEntry = useCallback(
+    (uid: string, direction: "up" | "down") => {
+      setQueueEntries((prev) => {
+        const idx = prev.findIndex((e) => e.uid === uid);
+        if (idx < 0) return prev;
+        const targetIdx = direction === "up" ? idx - 1 : idx + 1;
+        if (targetIdx < 0 || targetIdx >= prev.length) return prev;
+        const copy = [...prev];
+        const [item] = copy.splice(idx, 1);
+        copy.splice(targetIdx, 0, item);
+        emitLiveSync("queue_change", {
+          queue: copy.map((e) => e.track),
+        });
+        return copy;
+      });
+    },
+    [emitLiveSync]
+  );
 
-  const removeFromQueue = useCallback((uid: string) => {
-    setQueueEntries((prev) => prev.filter((e) => e.uid !== uid));
-  }, []);
+  const removeFromQueue = useCallback(
+    (uid: string) => {
+      setQueueEntries((prev) => {
+        const next = prev.filter((e) => e.uid !== uid);
+        emitLiveSync("queue_change", {
+          queue: next.map((e) => e.track),
+        });
+        return next;
+      });
+    },
+    [emitLiveSync]
+  );
 
   const clearQueue = useCallback(() => {
     setQueueEntries([]);
-  }, []);
+    emitLiveSync("queue_change", { queue: [] });
+  }, [emitLiveSync]);
 
   const togglePlay = useCallback(() => {
     if (!currentTrack || !isValidYouTubeId(currentTrack.youtubeId)) return;
 
-    const resumeAt = Math.floor(resumeSeekSecRef.current || 0);
+    const resumeAt = Math.floor(resumeSeekSecRef.current || currentTimeRef.current || 0);
 
     if (!playerRef.current || !playerReadyRef.current) {
       pendingActionRef.current = {
@@ -919,15 +1265,18 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         startSeconds: resumeAt,
       };
       setIsBuffering(true);
+      emitLiveSync("play_pause", { isPlaying: true, positionSec: resumeAt });
       return;
     }
 
     if (loadedVideoIdRef.current !== currentTrack.youtubeId) {
       loadAndPlayVideo(currentTrack.youtubeId, resumeAt);
+      emitLiveSync("play_pause", { isPlaying: true, positionSec: resumeAt });
       return;
     }
 
     if (isPlaying) {
+      const pausedAt = playerRef.current.getCurrentTime?.() ?? currentTimeRef.current;
       try {
         playerRef.current.pauseVideo();
       } catch {
@@ -937,18 +1286,30 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       setIsBuffering(false);
       savePlaybackSnapshot();
       flushPlayEvent(currentTrack.id, false);
+      emitLiveSync("play_pause", { isPlaying: false, positionSec: pausedAt });
     } else {
       try {
         setIsBuffering(true);
-        if (resumeAt > 0) {
+        if (resumeSeekSecRef.current > 0) {
           playerRef.current.seekTo(resumeAt, true);
         }
         playerRef.current.playVideo();
       } catch {
         loadAndPlayVideo(currentTrack.youtubeId, resumeAt);
       }
+      emitLiveSync("play_pause", {
+        isPlaying: true,
+        positionSec: playerRef.current.getCurrentTime?.() ?? resumeAt,
+      });
     }
-  }, [currentTrack, isPlaying, flushPlayEvent, loadAndPlayVideo, savePlaybackSnapshot]);
+  }, [
+    currentTrack,
+    isPlaying,
+    flushPlayEvent,
+    loadAndPlayVideo,
+    savePlaybackSnapshot,
+    emitLiveSync,
+  ]);
 
   const nextTrack = useCallback(() => {
     if (!currentTrack) return;
@@ -958,23 +1319,32 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     if (repeat === "one") {
       playerRef.current?.seekTo(0, true);
       playerRef.current?.playVideo();
+      emitLiveSync("seek", { positionSec: 0, isPlaying: true });
       return;
     }
 
     if (queueEntries.length > 0) {
-      // Queue already holds the true upcoming sequence (shuffled or sequential),
-      // so index 0 is ALWAYS honored (including "Tocar a seguir" and manual reordering).
       const next = queueEntries[0].track;
       const remaining = queueEntries.slice(1);
-      setHistory((prev) =>
-        [currentTrack, ...prev.filter((t) => t.id !== currentTrack.id)].slice(0, 25)
-      );
+      const nextHist = [
+        currentTrack,
+        ...historyRef.current.filter((t) => t.id !== currentTrack.id),
+      ].slice(0, 25);
+      setHistory(nextHist);
       setCurrentTrack(next);
       lastTrackIdRef.current = next.id;
       setQueueEntries(remaining);
       setCurrentTime(0);
       setDuration(next.durationSec || 0);
       loadAndPlayVideo(next.youtubeId, 0);
+      emitLiveSync("track_change", {
+        currentTrack: next,
+        queue: remaining.map((e) => e.track),
+        history: nextHist,
+        isPlaying: true,
+        positionSec: 0,
+        durationSec: next.durationSec || 0,
+      });
     } else if (repeat === "all") {
       const baseList =
         sourceListRef.current.length > 0 ? sourceListRef.current : tracks;
@@ -985,6 +1355,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     } else {
       setIsPlaying(false);
       setIsBuffering(false);
+      emitLiveSync("play_pause", { isPlaying: false, positionSec: 0 });
     }
   }, [
     currentTrack,
@@ -995,12 +1366,33 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     startTrackAndQueue,
     flushPlayEvent,
     loadAndPlayVideo,
+    emitLiveSync,
   ]);
 
   useEffect(() => {
-    const handler = () => nextTrack();
+    let fallbackTimer: ReturnType<typeof setTimeout> | null = null;
+    const handler = () => {
+      const localId = getLocalDeviceIdentity().deviceId;
+      const isLeaderOrSolo =
+        connectedPeersRef.current.length === 0 ||
+        !activeLeaderIdRef.current ||
+        activeLeaderIdRef.current === localId;
+      if (isLeaderOrSolo) {
+        nextTrack();
+      } else {
+        const endedTrackId = currentTrackRef.current?.id;
+        fallbackTimer = setTimeout(() => {
+          if (currentTrackRef.current?.id === endedTrackId) {
+            nextTrack();
+          }
+        }, 1600);
+      }
+    };
     window.addEventListener("st-track-ended", handler);
-    return () => window.removeEventListener("st-track-ended", handler);
+    return () => {
+      if (fallbackTimer) clearTimeout(fallbackTimer);
+      window.removeEventListener("st-track-ended", handler);
+    };
   }, [nextTrack]);
 
   const prevTrack = useCallback(() => {
@@ -1008,10 +1400,14 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     if (currentTime > 3) {
       playerRef.current?.seekTo(0, true);
       setCurrentTime(0);
+      emitLiveSync("seek", { positionSec: 0 });
       return;
     }
     if (history.length > 0) {
       const [prev, ...rest] = history;
+      const nextQueue = currentTrack
+        ? [currentTrack, ...queueRef.current]
+        : queueRef.current;
       if (currentTrack) {
         setQueueEntries((q) => [...toQueueEntries([currentTrack]), ...q]);
       }
@@ -1021,8 +1417,16 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       setCurrentTime(0);
       setDuration(prev.durationSec || 0);
       loadAndPlayVideo(prev.youtubeId, 0);
+      emitLiveSync("track_change", {
+        currentTrack: prev,
+        queue: nextQueue,
+        history: rest,
+        isPlaying: true,
+        positionSec: 0,
+        durationSec: prev.durationSec || 0,
+      });
     }
-  }, [currentTime, history, currentTrack, loadAndPlayVideo]);
+  }, [currentTime, history, currentTrack, loadAndPlayVideo, emitLiveSync]);
 
   const seekTo = useCallback(
     (sec: number) => {
@@ -1037,8 +1441,9 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         // ignore
       }
       savePlaybackSnapshot();
+      emitLiveSync("seek", { positionSec: sec });
     },
-    [isPlaying, savePlaybackSnapshot]
+    [isPlaying, savePlaybackSnapshot, emitLiveSync]
   );
 
   const setVolumeLevel = useCallback((vol: number) => {
@@ -1073,20 +1478,37 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       shuffleRef.current = nextShuffle;
 
       setQueueEntries((currEntries) => {
-        if (currEntries.length <= 1) return currEntries;
+        if (currEntries.length <= 1) {
+          emitLiveSync("settings_change", {
+            shuffle: nextShuffle,
+            queue: currEntries.map((e) => e.track),
+          });
+          return currEntries;
+        }
         if (nextShuffle) {
-          return fisherYatesShuffle(currEntries);
+          const shuffled = fisherYatesShuffle(currEntries);
+          emitLiveSync("settings_change", {
+            shuffle: nextShuffle,
+            queue: shuffled.map((e) => e.track),
+          });
+          return shuffled;
         }
         // Restore natural order from sourceListRef when turning shuffle off
         const base = sourceListRef.current;
-        if (base.length === 0) return currEntries;
+        if (base.length === 0) {
+          emitLiveSync("settings_change", {
+            shuffle: nextShuffle,
+            queue: currEntries.map((e) => e.track),
+          });
+          return currEntries;
+        }
         const posMap = new Map<string, number>();
         base.forEach((t, idx) => posMap.set(t.id, idx));
         const currPos = currentTrackRef.current
           ? posMap.get(currentTrackRef.current.id) ?? -1
           : -1;
 
-        return [...currEntries].sort((a, b) => {
+        const reordered = [...currEntries].sort((a, b) => {
           const pa = posMap.get(a.track.id);
           const pb = posMap.get(b.track.id);
           if (pa === undefined && pb === undefined) return 0;
@@ -1096,16 +1518,25 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           const rb = pb > currPos ? pb - currPos : pb + base.length - currPos;
           return ra - rb;
         });
+        emitLiveSync("settings_change", {
+          shuffle: nextShuffle,
+          queue: reordered.map((e) => e.track),
+        });
+        return reordered;
       });
 
       return nextShuffle;
     });
-  }, []);
+  }, [emitLiveSync]);
 
-  const cycleRepeat = useCallback(
-    () => setRepeat((r) => (r === "off" ? "all" : r === "all" ? "one" : "off")),
-    []
-  );
+  const cycleRepeat = useCallback(() => {
+    setRepeat((r) => {
+      const next = r === "off" ? "all" : r === "all" ? "one" : "off";
+      repeatRef.current = next;
+      emitLiveSync("settings_change", { repeat: next });
+      return next;
+    });
+  }, [emitLiveSync]);
 
   const toggleVideoMode = useCallback(() => {
     setIsNowPlayingOpen(true);
@@ -1139,10 +1570,14 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         showToast(`Tocando agora: ${track.title}`);
         return;
       }
-      setQueueEntries((prev) => [...toQueueEntries([track]), ...prev]);
+      setQueueEntries((prev) => {
+        const next = [...toQueueEntries([track]), ...prev];
+        emitLiveSync("queue_change", { queue: next.map((e) => e.track) });
+        return next;
+      });
       showToast(`Tocar a seguir: ${track.title}`);
     },
-    [playTrack, showToast]
+    [playTrack, showToast, emitLiveSync]
   );
 
   const addToQueue = useCallback(
@@ -1152,13 +1587,17 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         showToast(`Tocando agora: ${track.title}`);
         return;
       }
-      setQueueEntries((prev) => [...prev, ...toQueueEntries([track])]);
+      setQueueEntries((prev) => {
+        const next = [...prev, ...toQueueEntries([track])];
+        emitLiveSync("queue_change", { queue: next.map((e) => e.track) });
+        return next;
+      });
       if (options?.openDrawer) {
         setIsQueueOpen(true);
       }
       showToast(`Adicionada à fila: ${track.title}`);
     },
-    [playTrack, showToast]
+    [playTrack, showToast, emitLiveSync]
   );
 
   const toggleLike = useCallback(
@@ -1178,6 +1617,10 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           tracks: p.tracks.map((t) => (t.id === trackId ? updated : t)),
         }))
       );
+      liveHandleRef.current?.broadcastCatalog({
+        kind: "track_liked",
+        track: updated,
+      });
       showToast(
         updated.isLiked
           ? `Adicionada às Músicas Curtidas`
@@ -1189,13 +1632,19 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
   const replacePlaylistState = useCallback((updated: PlaylistItem | null | undefined) => {
     if (!updated) return;
+    const normalized: PlaylistItem = {
+      ...updated,
+      branches: Array.isArray(updated.branches) ? updated.branches : [],
+    };
     setPlaylists((prev) =>
-      prev.map((pl) =>
-        pl.id === updated.id
-          ? { ...updated, branches: Array.isArray(updated.branches) ? updated.branches : [] }
-          : pl
-      )
+      prev.some((pl) => pl.id === normalized.id)
+        ? prev.map((pl) => (pl.id === normalized.id ? normalized : pl))
+        : [...prev, normalized]
     );
+    liveHandleRef.current?.broadcastCatalog({
+      kind: "playlist_updated",
+      playlist: normalized,
+    });
   }, []);
 
   const addTrackToPlaylist = useCallback(
@@ -1273,6 +1722,10 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           branches: Array.isArray(data.playlist.branches) ? data.playlist.branches : [],
         };
         setPlaylists((prev) => [...prev, created]);
+        liveHandleRef.current?.broadcastCatalog({
+          kind: "playlist_created",
+          playlist: created,
+        });
         showToast(`Playlist "${created.name}" criada com "${track.title}"`);
         return created;
       }
@@ -1353,6 +1806,18 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
             : p
         );
       });
+      if (data.playlist) {
+        liveHandleRef.current?.broadcastCatalog({
+          kind: "playlist_absorbed",
+          playlist: {
+            ...data.playlist,
+            branches: Array.isArray(data.playlist.branches)
+              ? data.playlist.branches
+              : [],
+          },
+          removedPlaylistId: data.removedPlaylistId ?? undefined,
+        });
+      }
       showToast(
         `"${sourcePl?.name ?? "Playlist"}" absorvida como ramificação de "${
           targetPl?.name ?? "Playlist"
@@ -1466,6 +1931,10 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           if (!res.ok) return false;
           const data = await res.json();
           setLyrics(data.lyrics ?? null);
+          liveHandleRef.current?.broadcastCatalog({
+            kind: "lyrics_updated",
+            trackId: currentTrack.id,
+          });
           return true;
         } else {
           const res = await fetch(
@@ -1530,16 +1999,262 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     };
   }, []);
 
-  // Desktop Electron bridge + OS MediaSession integration
+  // Supabase Realtime Live Connection (Desktop <-> Mobile instant sync)
+  useEffect(() => {
+    const applyRemotePlayback = (payload: LivePlaybackPayload) => {
+      if (!payload.currentTrack || !isValidYouTubeId(payload.currentTrack.youtubeId)) {
+        return;
+      }
+
+      const prevSeq = lastRemoteSeqByDeviceRef.current.get(payload.deviceId) ?? -1;
+      if (payload.reason !== "peer_welcome" && payload.seq <= prevSeq) {
+        return;
+      }
+      lastRemoteSeqByDeviceRef.current.set(payload.deviceId, payload.seq);
+      if (payload.seq >= syncSeqRef.current) {
+        syncSeqRef.current = payload.seq;
+      }
+
+      activeLeaderIdRef.current = payload.deviceId;
+      setActiveDeviceName(payload.deviceName);
+      suppressBroadcastUntilRef.current = Date.now() + 1000;
+
+      const incomingTrack = payload.currentTrack;
+      setTracks((prev) =>
+        prev.some((t) => t.id === incomingTrack.id)
+          ? prev.map((t) => (t.id === incomingTrack.id ? incomingTrack : t))
+          : [incomingTrack, ...prev]
+      );
+
+      if (Array.isArray(payload.queue)) {
+        setQueueEntries(toQueueEntries(payload.queue));
+        sourceListRef.current = [incomingTrack, ...payload.queue];
+      }
+      if (Array.isArray(payload.history)) {
+        setHistory(payload.history);
+      }
+      if (payload.queueSourceName) {
+        setQueueSourceName(payload.queueSourceName);
+      }
+      setShuffle(Boolean(payload.shuffle));
+      shuffleRef.current = Boolean(payload.shuffle);
+      setRepeat(payload.repeat);
+      repeatRef.current = payload.repeat;
+
+      const targetSec = Math.max(
+        0,
+        payload.positionSec + (payload.isPlaying ? 0.08 : 0)
+      );
+      if (payload.durationSec > 0) {
+        setDuration(payload.durationSec);
+      }
+
+      const isDifferentTrack =
+        !currentTrackRef.current ||
+        currentTrackRef.current.youtubeId !== incomingTrack.youtubeId ||
+        currentTrackRef.current.id !== incomingTrack.id;
+
+      if (isDifferentTrack) {
+        setCurrentTrack(incomingTrack);
+        lastTrackIdRef.current = incomingTrack.id;
+        setCurrentTime(targetSec);
+
+        if (payload.isPlaying) {
+          resumeSeekSecRef.current = targetSec > 1.5 ? targetSec : 0;
+          loadAndPlayVideo(incomingTrack.youtubeId, Math.floor(targetSec));
+        } else {
+          resumeSeekSecRef.current = targetSec;
+          setIsPlaying(false);
+          setIsBuffering(false);
+          if (playerRef.current && playerReadyRef.current) {
+            try {
+              loadedVideoIdRef.current = incomingTrack.youtubeId;
+              playerRef.current.cueVideoById({
+                videoId: incomingTrack.youtubeId,
+                startSeconds: Math.floor(targetSec),
+              });
+            } catch {
+              // ignore
+            }
+          } else {
+            pendingActionRef.current = {
+              videoId: incomingTrack.youtubeId,
+              autoplay: false,
+              startSeconds: Math.floor(targetSec),
+            };
+          }
+        }
+        return;
+      }
+
+      // Same track already selected locally: synchronize play/pause and timestamp
+      const player = playerRef.current;
+      const ready = playerReadyRef.current;
+
+      if (payload.isPlaying && !isPlayingRef.current) {
+        setCurrentTime(targetSec);
+        resumeSeekSecRef.current = targetSec > 1.5 ? targetSec : 0;
+        if (player && ready && loadedVideoIdRef.current === incomingTrack.youtubeId) {
+          try {
+            const actual = player.getCurrentTime?.() ?? 0;
+            if (Math.abs(actual - targetSec) > 1.5) {
+              player.seekTo(targetSec, true);
+            }
+            player.playVideo();
+          } catch {
+            loadAndPlayVideo(incomingTrack.youtubeId, Math.floor(targetSec));
+          }
+        } else {
+          loadAndPlayVideo(incomingTrack.youtubeId, Math.floor(targetSec));
+        }
+      } else if (!payload.isPlaying && isPlayingRef.current) {
+        setIsPlaying(false);
+        setIsBuffering(false);
+        setCurrentTime(targetSec);
+        resumeSeekSecRef.current = targetSec;
+        if (player && ready) {
+          try {
+            player.pauseVideo();
+            player.seekTo(targetSec, true);
+          } catch {
+            // ignore
+          }
+        }
+      } else {
+        const localPos =
+          ready && player
+            ? player.getCurrentTime?.() ?? currentTimeRef.current
+            : currentTimeRef.current;
+        const maxAllowedDrift = payload.reason === "seek" ? 0.9 : 2.8;
+        if (Math.abs(localPos - targetSec) > maxAllowedDrift) {
+          setCurrentTime(targetSec);
+          if (!payload.isPlaying) {
+            resumeSeekSecRef.current = targetSec;
+          }
+          if (player && ready && loadedVideoIdRef.current === incomingTrack.youtubeId) {
+            try {
+              player.seekTo(targetSec, true);
+            } catch {
+              // ignore
+            }
+          }
+        }
+      }
+    };
+
+    const applyRemoteCatalog = (payload: LiveCatalogPayload) => {
+      if (payload.kind === "track_liked" && payload.track) {
+        const updated = payload.track;
+        setTracks((prev) => prev.map((t) => (t.id === updated.id ? updated : t)));
+        if (currentTrackRef.current?.id === updated.id) {
+          setCurrentTrack(updated);
+        }
+        setQueueEntries((prev) =>
+          prev.map((e) => (e.track.id === updated.id ? { ...e, track: updated } : e))
+        );
+        setPlaylists((prev) =>
+          prev.map((p) => ({
+            ...p,
+            tracks: p.tracks.map((t) => (t.id === updated.id ? updated : t)),
+          }))
+        );
+      } else if (
+        (payload.kind === "playlist_updated" || payload.kind === "playlist_created") &&
+        payload.playlist
+      ) {
+        const pl = payload.playlist;
+        setPlaylists((prev) =>
+          prev.some((p) => p.id === pl.id)
+            ? prev.map((p) => (p.id === pl.id ? pl : p))
+            : [...prev, pl]
+        );
+      } else if (payload.kind === "playlist_absorbed" && payload.playlist) {
+        const pl = payload.playlist;
+        setPlaylists((prev) => {
+          const filtered = payload.removedPlaylistId
+            ? prev.filter((p) => p.id !== payload.removedPlaylistId)
+            : prev;
+          return filtered.some((p) => p.id === pl.id)
+            ? filtered.map((p) => (p.id === pl.id ? pl : p))
+            : [...filtered, pl];
+        });
+      } else if (
+        payload.kind === "lyrics_updated" &&
+        payload.trackId &&
+        currentTrackRef.current?.id === payload.trackId
+      ) {
+        fetch(`/api/lyrics?trackId=${encodeURIComponent(payload.trackId)}`)
+          .then((r) => r.json())
+          .then((d) => {
+            if (d.lyrics) setLyrics(d.lyrics);
+          })
+          .catch(() => {});
+      } else if (payload.kind === "stats_updated") {
+        window.dispatchEvent(new CustomEvent("st-stats-updated"));
+      }
+    };
+
+    const handle = createLiveConnection({
+      onPlaybackSync: applyRemotePlayback,
+      onCatalogSync: applyRemoteCatalog,
+      onPeersChange: setConnectedPeers,
+      onStatusChange: setLiveStatus,
+      onPeerStateRequest: () => {
+        const localId = getLocalDeviceIdentity().deviceId;
+        const isLeader =
+          activeLeaderIdRef.current === localId ||
+          (!activeLeaderIdRef.current && isPlayingRef.current);
+        if (isLeader && currentTrackRef.current) {
+          emitLiveSync("peer_welcome", undefined, false);
+        }
+      },
+    });
+
+    liveHandleRef.current = handle;
+    return () => {
+      liveHandleRef.current = null;
+      handle?.dispose();
+    };
+  }, [loadAndPlayVideo, emitLiveSync]);
+
+  // Periodic Live Heartbeat + Cloud Position Checkpoint while playing as active leader
+  useEffect(() => {
+    if (!isPlaying) return;
+    const interval = setInterval(() => {
+      const localId = getLocalDeviceIdentity().deviceId;
+      if (
+        activeLeaderIdRef.current &&
+        activeLeaderIdRef.current !== localId &&
+        connectedPeersRef.current.length > 0
+      ) {
+        return;
+      }
+      if (currentTrackRef.current) {
+        emitLiveSync("heartbeat", undefined, true);
+      }
+    }, 5000);
+    return () => clearInterval(interval);
+  }, [isPlaying, emitLiveSync]);
+
+  // Desktop Electron + Android Native Media Service bridge + OS MediaSession integration
   useEffect(() => {
     isPlayingRef.current = isPlaying;
-    window.soundtrackDesktop?.syncPlaybackState({
+    const statePayload = {
       title: currentTrack?.title ?? "",
       artist: currentTrack?.artist ?? "",
       isPlaying,
       hasTrack: Boolean(currentTrack),
-      coverUrl: currentTrack?.coverUrl,
-    });
+      coverUrl: currentTrack?.coverUrl ?? "",
+    };
+
+    window.soundtrackDesktop?.syncPlaybackState(statePayload);
+    try {
+      window.SoundtrackAndroidNative?.syncPlaybackState?.(
+        JSON.stringify(statePayload)
+      );
+    } catch {
+      // ignore native bridge serialization error
+    }
 
     const silentAudio = silentAudioRef.current;
     if (silentAudio) {
@@ -1561,18 +2276,29 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       return true;
     };
 
-    const unsubscribe = window.soundtrackDesktop?.onMediaCommand((cmd) => {
+    const handleCommand = (cmd: string) => {
       if (!canHandleMediaEvent()) return;
-      if (cmd === "play-pause") {
+      if (cmd === "play-pause" || cmd === "toggle") {
         togglePlay();
+      } else if (cmd === "play") {
+        if (!isPlayingRef.current) togglePlay();
+      } else if (cmd === "pause" || cmd === "stop") {
+        if (isPlayingRef.current) togglePlay();
       } else if (cmd === "next") {
         nextTrack();
       } else if (cmd === "prev") {
         prevTrack();
-      } else if (cmd === "stop" && isPlayingRef.current) {
-        togglePlay();
       }
-    });
+    };
+
+    const unsubscribe = window.soundtrackDesktop?.onMediaCommand(handleCommand);
+    const onAndroidMediaCmd = (e: Event) => {
+      const detail = (e as CustomEvent<string>).detail;
+      if (typeof detail === "string") {
+        handleCommand(detail);
+      }
+    };
+    window.addEventListener("st-native-media-command", onAndroidMediaCmd);
 
     if (typeof navigator !== "undefined" && "mediaSession" in navigator) {
       const ms = navigator.mediaSession;
@@ -1630,6 +2356,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
     return () => {
       unsubscribe?.();
+      window.removeEventListener("st-native-media-command", onAndroidMediaCmd);
     };
   }, [currentTrack, isPlaying, togglePlay, nextTrack, prevTrack, seekTo]);
 
@@ -1757,6 +2484,10 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         updateBranch,
         deleteBranch,
         refreshLyrics,
+        liveStatus,
+        connectedPeers,
+        activeDeviceName,
+        localDeviceName,
         ytHostRef,
       }}
     >

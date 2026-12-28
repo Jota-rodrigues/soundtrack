@@ -59,10 +59,22 @@ for (const [src, dst] of prismaCopies) {
   }
 }
 
-// Remove copied .env so packaged app always uses runtime DATABASE_URL in userData
+// Remove copied .env from distributable stage so secrets are never embedded in the binary;
+// sync local .env to %APPDATA%/Soundtrack/soundtrack.env for unified cloud DB on this PC.
 const copiedEnv = path.join(STAGE_STANDALONE, ".env");
 if (fs.existsSync(copiedEnv)) {
   fs.rmSync(copiedEnv, { force: true });
+}
+
+const localEnv = path.join(ROOT, ".env");
+if (fs.existsSync(localEnv) && process.env.APPDATA) {
+  try {
+    const userEnvDir = path.join(process.env.APPDATA, "Soundtrack");
+    fs.mkdirSync(userEnvDir, { recursive: true });
+    fs.copyFileSync(localEnv, path.join(userEnvDir, "soundtrack.env"));
+  } catch {
+    // ignore if running inside restricted build environment
+  }
 }
 
 if (fs.existsSync(PRISMA_DB_SRC)) {

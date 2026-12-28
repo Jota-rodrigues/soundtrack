@@ -15,10 +15,15 @@
     "desktop:prepare": "npm run build && node scripts/prepare-desktop-standalone.mjs",
     "desktop:start": "npm run desktop:prepare && node scripts/run-desktop-prod.mjs",
     "desktop:pack": "npm run desktop:prepare && electron-builder --dir",
-    "desktop:dist": "npm run desktop:prepare && electron-builder --win"
+    "desktop:dist": "npm run desktop:prepare && electron-builder --win",
+    "mobile:sync": "npx cap sync android",
+    "mobile:apk": "node scripts/build-android-apk.mjs"
   },
   "dependencies": {
+    "@capacitor/android": "^9.2.1",
+    "@capacitor/core": "^9.2.1",
     "@prisma/client": "^6.19.3",
+    "@supabase/supabase-js": "^2.121.0",
     "cheerio": "^1.2.0",
     "framer-motion": "^15.0.3",
     "lucide-react": "^1.96.0",
@@ -27,6 +32,7 @@
     "react-dom": "19.3.1"
   },
   "devDependencies": {
+    "@capacitor/cli": "^9.2.1",
     "@tailwindcss/postcss": "^4.3.3",
     "@tailwindcss/turbopack": "4.3.3",
     "@types/node": "^20",

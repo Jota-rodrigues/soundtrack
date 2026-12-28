@@ -42,11 +42,26 @@ export function StatsView() {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    setLoading(true);
-    fetch(`/api/stats?range=${range}`)
-      .then((r) => r.json())
-      .then((d) => setData(d))
-      .finally(() => setLoading(false));
+    let active = true;
+    const load = (showSkeleton: boolean) => {
+      if (showSkeleton) setLoading(true);
+      fetch(`/api/stats?range=${range}&t=${Date.now()}`)
+        .then((r) => r.json())
+        .then((d) => {
+          if (active) setData(d);
+        })
+        .finally(() => {
+          if (active) setLoading(false);
+        });
+    };
+    load(true);
+
+    const onStatsUpdated = () => load(false);
+    window.addEventListener("st-stats-updated", onStatsUpdated);
+    return () => {
+      active = false;
+      window.removeEventListener("st-stats-updated", onStatsUpdated);
+    };
   }, [range]);
 
   const totalModeSec = data

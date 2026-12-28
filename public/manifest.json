@@ -1,0 +1,18 @@
+{
+  "name": "Soundtrack",
+  "short_name": "Soundtrack",
+  "description": "Music. Lyrics. Videos. All in one — sincronizado em tempo real entre Desktop e Mobile.",
+  "start_url": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0A0A0C",
+  "theme_color": "#0A0A0C",
+  "icons": [
+    {
+      "src": "/assets/logos/app-icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
