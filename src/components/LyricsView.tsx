@@ -128,7 +128,6 @@ export function LyricsView({
   const [customUrl, setCustomUrl] = useState("");
   const [manualText, setManualText] = useState("");
   const [saving, setSaving] = useState(false);
-  const [selectedPlainIdx, setSelectedPlainIdx] = useState<number | null>(null);
   const [syncOffset, setSyncOffset] = useState(0);
   const [userScrolling, setUserScrolling] = useState(false);
 
@@ -137,13 +136,19 @@ export function LyricsView({
   const rafScrollRef = useRef<number | null>(null);
 
   useEffect(() => {
-    setSelectedPlainIdx(null);
     setSyncOffset(currentTrack?.id ? loadSavedSyncOffset(currentTrack.id) : 0);
     setUserScrolling(false);
     if (scrollContainerRef.current) {
       scrollContainerRef.current.scrollTo({ top: 0, behavior: "auto" });
     }
   }, [currentTrack?.id]);
+
+  useEffect(() => {
+    setUserScrolling(false);
+    if (scrollContainerRef.current) {
+      scrollContainerRef.current.scrollTo({ top: 0, behavior: "auto" });
+    }
+  }, [lyrics?.trackId, lyrics?.source]);
 
   const updateSyncOffset = (nextOffset: number) => {
     const rounded = Number(nextOffset.toFixed(1));
@@ -185,7 +190,6 @@ export function LyricsView({
   // Character-weighted fallback with 5% intro / 6% outro margin for plain lyrics
   const activePlainIndex = useMemo(() => {
     if (plainFalas.length === 0) return -1;
-    if (selectedPlainIdx !== null) return selectedPlainIdx;
     if (duration <= 0) return 0;
 
     const introSec = Math.min(10, duration * 0.05);
@@ -197,7 +201,7 @@ export function LyricsView({
       (f) => progress >= f.startRatio && progress < f.endRatio
     );
     return found >= 0 ? found : plainFalas.length - 1;
-  }, [plainFalas, selectedPlainIdx, adjustedTime, duration]);
+  }, [plainFalas, adjustedTime, duration]);
 
   useEffect(() => {
     if (userScrolling || lyricsLoading) return;
@@ -206,17 +210,24 @@ export function LyricsView({
 
     const scrollToActive = (behavior: ScrollBehavior = "smooth") => {
       const activeEl = container.querySelector<HTMLElement>('[data-lyric-active="true"]');
-      if (!activeEl) return;
+      if (!activeEl || container.clientHeight <= 0) return;
 
-      const containerRect = container.getBoundingClientRect();
-      const activeRect = activeEl.getBoundingClientRect();
-      if (containerRect.height <= 0) return;
+      // Compute layout offset relative to scroll container (immune to CSS scale/transform animations)
+      let offsetInsideContainer = 0;
+      let node: HTMLElement | null = activeEl;
+      while (node && node !== container) {
+        offsetInsideContainer += node.offsetTop;
+        node = node.offsetParent as HTMLElement | null;
+      }
+      if (node !== container) {
+        const containerRect = container.getBoundingClientRect();
+        const activeRect = activeEl.getBoundingClientRect();
+        offsetInsideContainer = activeRect.top - containerRect.top + container.scrollTop;
+      }
 
-      const offsetInsideContainer =
-        activeRect.top - containerRect.top + container.scrollTop;
       const targetTop = Math.max(
         0,
-        offsetInsideContainer - container.clientHeight * 0.42 + activeRect.height / 2
+        offsetInsideContainer - container.clientHeight * 0.42 + activeEl.offsetHeight / 2
       );
 
       container.scrollTo({
@@ -455,7 +466,6 @@ export function LyricsView({
                   key={`fala-${i}`}
                   data-lyric-active={isActive ? "true" : undefined}
                   onClick={() => {
-                    setSelectedPlainIdx(i);
                     setUserScrolling(false);
                     if (duration > 0) {
                       const introSec = Math.min(10, duration * 0.05);

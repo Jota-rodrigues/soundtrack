@@ -10,9 +10,6 @@ import android.content.Intent;
 import android.content.pm.ServiceInfo;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
-import android.media.AudioAttributes;
-import android.media.AudioFocusRequest;
-import android.media.AudioManager;
 import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.os.Handler;
@@ -62,8 +59,6 @@ public class MediaPlaybackService extends Service {
     private final AtomicInteger coverGeneration = new AtomicInteger(0);
 
     private MediaSessionCompat mediaSession;
-    private AudioManager audioManager;
-    private AudioFocusRequest audioFocusRequest;
     private PowerManager.WakeLock wakeLock;
     private WifiManager.WifiLock wifiLock;
 
@@ -97,21 +92,10 @@ public class MediaPlaybackService extends Service {
         }
     }
 
-    private final AudioManager.OnAudioFocusChangeListener audioFocusListener = (focusChange) -> {
-        if (focusChange == AudioManager.AUDIOFOCUS_LOSS || focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
-            // Only pause on genuine external focus loss (calls / another music app)
-            dispatchToWeb("pause");
-        } else if (focusChange == AudioManager.AUDIOFOCUS_GAIN) {
-            // Focus regained
-        }
-    };
-
     @Override
     public void onCreate() {
         super.onCreate();
         createNotificationChannel();
-
-        audioManager = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
 
         PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
         if (pm != null) {
@@ -181,7 +165,6 @@ public class MediaPlaybackService extends Service {
         } else if (ACTION_STOP.equals(action)) {
             activePlayback = false;
             currentlyPlaying = false;
-            releaseAudioFocus();
             releaseLocks();
             stopForeground(true);
             stopSelf();
@@ -205,8 +188,9 @@ public class MediaPlaybackService extends Service {
             activePlayback = true;
             currentlyPlaying = playing;
 
+            // Chromium's WebView AudioFocusDelegate already manages AUDIOFOCUS_GAIN for the HTML5 YouTube player.
+            // Acquiring a separate AudioFocusRequest here would steal focus from WebView and trigger self-pause!
             if (playing) {
-                requestAudioFocus();
                 acquireLocks();
             } else {
                 releaseLocks();
@@ -432,43 +416,6 @@ public class MediaPlaybackService extends Service {
         }
     }
 
-    private void requestAudioFocus() {
-        if (audioManager == null) return;
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                if (audioFocusRequest == null) {
-                    AudioAttributes attrs = new AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_MEDIA)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-                        .build();
-                    audioFocusRequest = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
-                        .setAudioAttributes(attrs)
-                        .setOnAudioFocusChangeListener(audioFocusListener)
-                        .setWillPauseWhenDucked(false)
-                        .build();
-                }
-                audioManager.requestAudioFocus(audioFocusRequest);
-            } else {
-                audioManager.requestAudioFocus(
-                    audioFocusListener,
-                    AudioManager.STREAM_MUSIC,
-                    AudioManager.AUDIOFOCUS_GAIN
-                );
-            }
-        } catch (Exception ignored) {}
-    }
-
-    private void releaseAudioFocus() {
-        if (audioManager == null) return;
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && audioFocusRequest != null) {
-                audioManager.abandonAudioFocusRequest(audioFocusRequest);
-            } else {
-                audioManager.abandonAudioFocus(audioFocusListener);
-            }
-        } catch (Exception ignored) {}
-    }
-
     private void acquireLocks() {
         try {
             if (wakeLock != null && !wakeLock.isHeld()) {
@@ -495,7 +442,6 @@ public class MediaPlaybackService extends Service {
     public void onDestroy() {
         activePlayback = false;
         currentlyPlaying = false;
-        releaseAudioFocus();
         releaseLocks();
         artworkExecutor.shutdownNow();
         if (mediaSession != null) {

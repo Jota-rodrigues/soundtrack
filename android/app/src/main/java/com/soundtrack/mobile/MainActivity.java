@@ -7,7 +7,9 @@ import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.os.Build;
 import android.os.Bundle;
+import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
+import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import androidx.activity.EdgeToEdge;
@@ -17,6 +19,7 @@ import androidx.core.content.ContextCompat;
 import androidx.webkit.WebViewCompat;
 import androidx.webkit.WebViewFeature;
 import com.getcapacitor.BridgeActivity;
+import com.getcapacitor.BridgeWebViewClient;
 import java.util.Collections;
 import org.json.JSONObject;
 
@@ -115,6 +118,38 @@ public class MainActivity extends BridgeActivity {
         settings.setDomStorageEnabled(true);
         settings.setDatabaseEnabled(true);
         settings.setJavaScriptEnabled(true);
+        settings.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
+
+        // Strip "; wv" / "Version/4.0" WebView markers so YouTube IFrame treats this identically to Chrome Mobile
+        String defaultUa = settings.getUserAgentString();
+        if (defaultUa != null && !defaultUa.isEmpty()) {
+            String cleanUa = defaultUa
+                .replace("; wv)", ")")
+                .replace("; wv;", ";")
+                .replace("Version/4.0 ", "");
+            settings.setUserAgentString(cleanUa);
+        }
+
+        // Enable cookies & third-party cookies required by cross-origin YouTube embed iframes
+        try {
+            CookieManager cookieManager = CookieManager.getInstance();
+            cookieManager.setAcceptCookie(true);
+            cookieManager.setAcceptThirdPartyCookies(webView, true);
+        } catch (Exception ignored) {}
+
+        // Allow cross-origin iframes (YouTube embed) to navigate in-place without adding YouTube to allowNavigation
+        // (which would cause Capacitor to inject native-bridge.js into YouTube's iframe)
+        getBridge().setWebViewClient(
+            new BridgeWebViewClient(getBridge()) {
+                @Override
+                public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                    if (request != null && !request.isForMainFrame()) {
+                        return false;
+                    }
+                    return super.shouldOverrideUrlLoading(view, request);
+                }
+            }
+        );
 
         // Inject visibility shim into ALL frames INCLUDING cross-origin YouTube iframes before scripts load!
         try {

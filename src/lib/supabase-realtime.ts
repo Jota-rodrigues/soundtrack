@@ -166,7 +166,7 @@ export function getSupabaseRealtimeClient(): SupabaseClient | null {
 export interface LiveConnectionCallbacks {
   onPlaybackSync: (payload: LivePlaybackPayload, receivedAtMs: number) => void;
   onCatalogSync: (payload: LiveCatalogPayload) => void;
-  onPeersChange: (peers: LivePeerDevice[]) => void;
+  onPeersChange: (peers: LivePeerDevice[], hasSynced: boolean) => void;
   onStatusChange: (status: "connecting" | "connected" | "offline") => void;
   onPeerStateRequest: (requesterId: string) => void;
 }
@@ -197,6 +197,7 @@ export function createLiveConnection(
   });
 
   let subscribed = false;
+  let presenceSynced = false;
 
   const extractPeers = () => {
     const state = channel.presenceState<LivePeerDevice>();
@@ -213,11 +214,14 @@ export function createLiveConnection(
         });
       }
     }
-    callbacks.onPeersChange(peers);
+    callbacks.onPeersChange(peers, presenceSynced);
   };
 
   channel
-    .on("presence", { event: "sync" }, extractPeers)
+    .on("presence", { event: "sync" }, () => {
+      presenceSynced = true;
+      extractPeers();
+    })
     .on("presence", { event: "join" }, extractPeers)
     .on("presence", { event: "leave" }, extractPeers)
     .on("broadcast", { event: "playback_sync" }, ({ payload }) => {
@@ -260,6 +264,7 @@ export function createLiveConnection(
         status === "CLOSED"
       ) {
         subscribed = false;
+        presenceSynced = false;
         callbacks.onStatusChange("offline");
       }
     });

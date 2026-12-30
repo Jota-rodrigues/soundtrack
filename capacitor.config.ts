@@ -10,11 +10,6 @@ const config: CapacitorConfig = {
     allowNavigation: [
       "soundtrack-api-cqvk.onrender.com",
       "*.onrender.com",
-      "*.supabase.co",
-      "*.youtube.com",
-      "*.youtube-nocookie.com",
-      "*.googlevideo.com",
-      "*.ytimg.com",
     ],
   },
   android: {

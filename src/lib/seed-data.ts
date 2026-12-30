@@ -36,7 +36,7 @@ export const STARTER_TRACKS = [
     artist: "M4rkim",
     album: "Imperador",
     genre: "Rap de Anime",
-    durationSec: 238,
+    durationSec: 300,
     coverUrl:
       "https://is1-ssl.mzstatic.com/image/thumb/Music221/v4/72/66/a7/7266a790-c4dc-ec0b-d3da-5329734648a1/881453711992_cover.jpg/1000x1000bb.jpg",
     isLiked: false,

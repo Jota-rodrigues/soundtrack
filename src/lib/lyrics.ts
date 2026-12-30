@@ -7,41 +7,172 @@ export interface FetchedLyrics {
   syncedLrc?: string | null;
 }
 
-function normalizeText(s: string): string {
-  return s
+const STOP_WORDS = new Set([
+  "rap",
+  "do",
+  "da",
+  "de",
+  "dos",
+  "das",
+  "no",
+  "na",
+  "nos",
+  "nas",
+  "um",
+  "uma",
+  "o",
+  "a",
+  "os",
+  "as",
+  "feat",
+  "ft",
+  "part",
+  "prod",
+]);
+
+export function normalizeText(s: string, stripParens = true): string {
+  const base = s
     .toLowerCase()
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "")
-    .replace(/\(.*?\)|\[.*?\]/g, " ")
-    .replace(/[^a-z0-9\s]/g, " ")
+    .replace(/ø/g, "o");
+  const withoutParens = stripParens ? base.replace(/\(.*?\)|\[.*?\]/g, " ") : base;
+  return withoutParens
+    .replace(/[^a-z0-9\u3040-\u30ff\u4e00-\u9faf\s]/g, " ")
     .replace(/\s+/g, " ")
     .trim();
 }
 
-function titleSimilarity(target: string, candidate: string): number {
-  const tWords = normalizeText(target).split(" ").filter(Boolean);
-  const cWords = normalizeText(candidate).split(" ").filter(Boolean);
-  if (tWords.length === 0 || cWords.length === 0) return 0;
-
-  const tSet = new Set(tWords);
-  const cSet = new Set(cWords);
-  let overlap = 0;
-  for (const w of tSet) {
-    if (cSet.has(w)) overlap++;
-  }
-  // Jaccard-like penalty so "Imperador" doesn't blindly match "Yonkou Imperador Do Mar"
-  const union = new Set([...tWords, ...cWords]).size;
-  return overlap / union;
+function normalizeArtistToken(artist: string): string {
+  return normalizeText(artist, true)
+    .replace(/\b(rapper|music|oficial|official|mc|ent|records|topic)\b/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
-function normalizeQuery(title: string, artist: string): string {
-  const cleanTitle = title
+export function artistSimilarity(targetArtistsRaw: string, candidateArtistRaw: string, candidateSlug?: string): number {
+  const targetParts = targetArtistsRaw
+    .split(/,|&|\be\b|\bfeat\.?\b|\bft\.?\b/i)
+    .map((p) => normalizeArtistToken(p))
+    .filter(Boolean);
+  const candNorm = normalizeArtistToken(candidateArtistRaw);
+  const slugNorm = candidateSlug ? normalizeArtistToken(candidateSlug.replace(/-/g, " ")) : "";
+
+  if (targetParts.length === 0 || (!candNorm && !slugNorm)) return 0;
+
+  let best = 0;
+  for (const target of targetParts) {
+    for (const cand of [candNorm, slugNorm].filter(Boolean)) {
+      if (target === cand) return 1;
+      if (target.length >= 3 && cand.length >= 3 && (cand.includes(target) || target.includes(cand))) {
+        best = Math.max(best, 0.9);
+        continue;
+      }
+      const tWords = target.split(" ").filter(Boolean);
+      const cWords = cand.split(" ").filter(Boolean);
+      if (tWords.length === 0 || cWords.length === 0) continue;
+      const cSet = new Set(cWords);
+      let overlap = 0;
+      for (const w of new Set(tWords)) {
+        if (cSet.has(w)) overlap++;
+      }
+      const union = new Set([...tWords, ...cWords]).size;
+      best = Math.max(best, overlap / union);
+    }
+  }
+  return best;
+}
+
+export function titleSimilarity(target: string, candidate: string): number {
+  const calc = (stripParens: boolean) => {
+    const tWords = normalizeText(target, stripParens).split(" ").filter(Boolean);
+    const cWords = normalizeText(candidate, stripParens).split(" ").filter(Boolean);
+    if (tWords.length === 0 || cWords.length === 0) return 0;
+
+    const tFull = tWords.join(" ");
+    const cFull = cWords.join(" ");
+    if (tFull === cFull) return 1;
+
+    const tCore = tWords.filter((w) => !STOP_WORDS.has(w));
+    const cCore = cWords.filter((w) => !STOP_WORDS.has(w));
+    const tUse = tCore.length > 0 ? tCore : tWords;
+    const cUse = cCore.length > 0 ? cCore : cWords;
+
+    const tSet = new Set(tUse);
+    const cSet = new Set(cUse);
+    let overlap = 0;
+    for (const w of tSet) {
+      if (cSet.has(w)) overlap++;
+    }
+    if (overlap === 0) return 0;
+
+    // Anime rap titles on letras.mus.br/YouTube often prepend character/anime names:
+    // e.g. target "Egoísta" vs candidate "Isagi Yoichi (Blue Lock) - Egoísta"
+    const targetRecall = overlap / tSet.size;
+    const union = new Set([...tUse, ...cUse]).size;
+    const jaccard = overlap / union;
+    return Math.max(jaccard, targetRecall * 0.78);
+  };
+
+  return Math.max(calc(true), calc(false));
+}
+
+function buildSearchQueries(title: string, artist: string): string[] {
+  const primaryArtist = artist.split(",")[0].replace(/\s+Rapper$/i, "").trim();
+  const cleanNoParens = title
     .replace(/\(.*?\)/g, "")
     .replace(/\[.*?\]/g, "")
+    .replace(/♪/g, "")
     .replace(/feat\.?|ft\.?/gi, "")
     .trim();
-  const cleanArtist = artist.split(",")[0].trim();
-  return `${cleanTitle} ${cleanArtist}`.trim();
+  const cleanWithParens = title
+    .replace(/[()[\]♪]/g, " ")
+    .replace(/feat\.?|ft\.?/gi, "")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  const queries = [
+    `${cleanNoParens} ${primaryArtist}`.trim(),
+    `${cleanWithParens} ${primaryArtist}`.trim(),
+  ];
+  return Array.from(new Set(queries.filter(Boolean)));
+}
+
+function cleanDualScriptLine(line: string): string {
+  const trimmed = line.trim();
+  if (!trimmed) return "";
+
+  // Deduplicate lines where letras.mus.br repeats the exact same text twice on one line
+  if (trimmed.length >= 12 && trimmed.length % 2 === 0) {
+    const half = trimmed.length / 2;
+    if (trimmed.slice(0, half) === trimmed.slice(half)) {
+      return trimmed.slice(0, half).trim();
+    }
+  }
+
+  // Separate or strip glued trailing romaji appended directly onto CJK lines
+  const cjkMatch = trimmed.match(
+    /^([\u3000-\u303f\u3040-\u309f\u30a0-\u30ff\uff00-\uff9f\u4e00-\u9faf\u3400-\u4dbf\s「」『』！？、。…・ーa-zA-Z0-9'’"“”\-.,?!]+?)([A-Za-zĀ-žōūāēī'’\s\-.,?!]{8,})$/
+  );
+  if (
+    cjkMatch &&
+    /[\u3040-\u30ff\u4e00-\u9faf]/.test(cjkMatch[1]) &&
+    !/[\u3040-\u30ff\u4e00-\u9faf]/.test(cjkMatch[2])
+  ) {
+    return cjkMatch[1].trim();
+  }
+
+  return trimmed;
+}
+
+export function sanitizePlainLyrics(rawText: string): string {
+  return rawText
+    .replace(/\r\n/g, "\n")
+    .split("\n")
+    .map((line) => (line.trim() === "" ? "" : cleanDualScriptLine(line)))
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
 }
 
 export async function fetchFromLrcLib(
@@ -50,38 +181,59 @@ export async function fetchFromLrcLib(
   durationSec?: number
 ): Promise<FetchedLyrics | null> {
   try {
-    const q = normalizeQuery(title, artist);
-    const res = await fetch(`https://lrclib.net/api/search?q=${encodeURIComponent(q)}`, {
-      headers: { "User-Agent": "SoundTrack/1.0" },
-      cache: "no-store",
-    });
-    if (!res.ok) return null;
-    const list = (await res.json()) as Array<{
+    const queries = buildSearchQueries(title, artist);
+    const seenIds = new Set<string>();
+    const candidates: Array<{
+      id?: number;
       trackName?: string;
       artistName?: string;
       duration?: number;
       plainLyrics?: string;
       syncedLyrics?: string;
-    }>;
-    if (!Array.isArray(list) || list.length === 0) return null;
+    }> = [];
 
-    const primaryArtist = artist.split(",")[0].trim();
+    for (const q of queries) {
+      const res = await fetch(`https://lrclib.net/api/search?q=${encodeURIComponent(q)}`, {
+        headers: { "User-Agent": "SoundTrack/1.0" },
+        cache: "no-store",
+      });
+      if (!res.ok) continue;
+      const list = (await res.json()) as typeof candidates;
+      if (!Array.isArray(list)) continue;
+      for (const item of list) {
+        const key = `${item.id ?? ""}:${item.trackName}:${item.artistName}:${item.duration}`;
+        if (seenIds.has(key)) continue;
+        seenIds.add(key);
+        candidates.push(item);
+      }
+      if (candidates.length >= 12) break;
+    }
 
-    let bestItem: (typeof list)[0] | null = null;
+    if (candidates.length === 0) return null;
+
+    let bestItem: (typeof candidates)[0] | null = null;
     let bestScore = 0;
 
-    for (const item of list) {
+    for (const item of candidates) {
       if (!item.plainLyrics && !item.syncedLyrics) continue;
       const tSim = titleSimilarity(title, item.trackName ?? "");
-      const aSim = titleSimilarity(primaryArtist, item.artistName ?? "");
+      const aSim = artistSimilarity(artist, item.artistName ?? "");
       const durDiff =
         durationSec && item.duration ? Math.abs(durationSec - item.duration) : 0;
 
-      // Reject clearly wrong songs (e.g. "Yonkou, Imperador Do Mar" 369s vs "Imperador" 238s)
+      // Require BOTH title and artist to genuinely match so same-title songs by different artists
+      // (e.g. Shakira "Waka Waka", VMZ "Suzume", gospel "O Tribunal") are strictly rejected!
       if (tSim < 0.45) continue;
-      if (durationSec && item.duration && durDiff > 30) continue;
+      if (aSim < 0.4) continue;
 
-      const score = tSim * 0.65 + aSim * 0.25 + (item.syncedLyrics ? 0.1 : 0) - durDiff * 0.002;
+      const maxDurDiff = tSim >= 0.72 && aSim >= 0.75 ? 65 : 32;
+      if (durationSec && item.duration && durDiff > maxDurDiff) continue;
+
+      const score =
+        tSim * 0.55 +
+        aSim * 0.35 +
+        (item.syncedLyrics ? 0.12 : 0) -
+        durDiff * 0.002;
       if (score > bestScore) {
         bestScore = score;
         bestItem = item;
@@ -90,7 +242,7 @@ export async function fetchFromLrcLib(
 
     if (!bestItem) return null;
 
-    const plain =
+    const rawPlain =
       bestItem.plainLyrics ??
       (bestItem.syncedLyrics
         ? bestItem.syncedLyrics.replace(/\[\d{1,2}:\d{2}(?:[.:]\d{1,3})?\]\s*/g, "")
@@ -98,7 +250,7 @@ export async function fetchFromLrcLib(
 
     return {
       source: "lrclib",
-      plainLyrics: plain.trim(),
+      plainLyrics: sanitizePlainLyrics(rawPlain),
       syncedLrc: bestItem.syncedLyrics ?? null,
     };
   } catch {
@@ -119,15 +271,19 @@ export async function fetchLyricsFromLetrasUrl(url: string): Promise<FetchedLyri
     const html = await res.text();
     const $ = cheerio.load(html);
 
-    const container = $(".lyric-original").length ? $(".lyric-original") : $(".cnt-letra");
+    const container = $(".lyric-original").length
+      ? $(".lyric-original").first().clone()
+      : $(".cnt-letra").first().clone();
     if (!container.length) return null;
 
+    // Remove inline romanization/translation overlays that otherwise concatenate onto original lines
+    container.find(".romanization, .romaji, [class*='romaniz'], rt, rp").remove();
     container.find("br").replaceWith("\n");
     container.find("p").each((_, el) => {
       $(el).append("\n\n");
     });
 
-    const text = container.text().replace(/\n{3,}/g, "\n\n").trim();
+    const text = sanitizePlainLyrics(container.text());
     if (!text) return null;
 
     return {
@@ -146,43 +302,55 @@ export async function searchAndFetchLetrasMusBr(
   artist: string
 ): Promise<FetchedLyrics | null> {
   try {
-    const q = normalizeQuery(title, artist);
-    const suggestRes = await fetch(
-      `https://solr.sscdn.co/letras/m1/?q=${encodeURIComponent(q)}&wt=json&callback=`,
-      {
-        headers: { "User-Agent": "Mozilla/5.0" },
-        cache: "no-store",
-      }
-    );
-    if (!suggestRes.ok) return null;
-    const raw = await suggestRes.text();
-    // Strip JSONP wrapper such as LetrasSug({...})
-    const jsonText = raw.replace(/^[a-zA-Z0-9_$]*\(/, "").replace(/\);?\s*$/, "");
-    const data = JSON.parse(jsonText);
-    const docs = (data?.response?.docs ?? []) as Array<{
+    const queries = buildSearchQueries(title, artist);
+    type SolrDoc = {
       t?: string;
       dns?: string;
       url?: string;
       txt?: string;
       art?: string;
-    }>;
+    };
 
-    const songDocs = docs.filter((d) => d.t === "2" && d.dns && d.url);
-    if (songDocs.length === 0) return null;
-
-    const primaryArtist = artist.split(",")[0].trim();
-    let bestDoc = songDocs[0];
+    let bestDoc: SolrDoc | null = null;
     let bestScore = -1;
 
-    for (const d of songDocs) {
-      const score =
-        titleSimilarity(title, d.txt ?? "") * 0.7 +
-        titleSimilarity(primaryArtist, d.art ?? "") * 0.3;
-      if (score > bestScore) {
-        bestScore = score;
-        bestDoc = d;
+    for (const q of queries) {
+      const suggestRes = await fetch(
+        `https://solr.sscdn.co/letras/m1/?q=${encodeURIComponent(q)}&wt=json&callback=`,
+        {
+          headers: { "User-Agent": "Mozilla/5.0" },
+          cache: "no-store",
+        }
+      );
+      if (!suggestRes.ok) continue;
+      const raw = await suggestRes.text();
+      const jsonText = raw.replace(/^[a-zA-Z0-9_$]*\(/, "").replace(/\);?\s*$/, "");
+      const data = JSON.parse(jsonText);
+      const docs = (data?.response?.docs ?? []) as SolrDoc[];
+      const songDocs = docs.filter((d) => d.t === "2" && d.dns && d.url);
+
+      for (const d of songDocs) {
+        const candidateTitle = `${d.txt ?? ""} ${(d.url ?? "").replace(/-/g, " ")}`;
+        const tSim = Math.max(
+          titleSimilarity(title, d.txt ?? ""),
+          titleSimilarity(title, candidateTitle) * 0.92
+        );
+        const aSim = artistSimilarity(artist, d.art ?? "", d.dns);
+
+        // Enforce strict minimum artist AND title similarity so unrelated artists/songs never match
+        if (aSim < 0.4 || tSim < 0.42) continue;
+
+        const score = tSim * 0.6 + aSim * 0.4;
+        if (score > bestScore) {
+          bestScore = score;
+          bestDoc = d;
+        }
       }
+
+      if (bestDoc && bestScore >= 0.78) break;
     }
+
+    if (!bestDoc) return null;
 
     const pageUrl = `https://www.letras.mus.br/${bestDoc.dns}/${bestDoc.url}/`;
     return await fetchLyricsFromLetrasUrl(pageUrl);
@@ -210,7 +378,7 @@ export async function fetchLyricsCascade(
   if (lrcResult?.syncedLrc) {
     return {
       source: "lrclib",
-      plainLyrics: letrasResult?.plainLyrics || lrcResult.plainLyrics,
+      plainLyrics: lrcResult.plainLyrics || letrasResult?.plainLyrics || "",
       syncedLrc: lrcResult.syncedLrc,
       sourceUrl: letrasResult?.sourceUrl,
     };

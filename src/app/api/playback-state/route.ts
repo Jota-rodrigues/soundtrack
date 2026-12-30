@@ -103,18 +103,24 @@ export async function PUT(req: NextRequest) {
       deviceName?: string;
       platform?: string;
       seq?: number;
+      reason?: string;
     };
 
     const existing = await prisma.playbackSession.findUnique({
       where: { id: SESSION_ID },
-      select: { seq: true, activeDeviceId: true },
+      select: { seq: true, activeDeviceId: true, updatedAt: true },
     });
+
+    const isExplicitTransfer = body.reason === "device_transfer";
+    const isRecentlyUpdated =
+      existing?.updatedAt && Date.now() - existing.updatedAt.getTime() < 20_000;
 
     if (
       existing &&
       typeof body.seq === "number" &&
-      existing.activeDeviceId === body.deviceId &&
-      body.seq < existing.seq
+      body.seq < existing.seq &&
+      !isExplicitTransfer &&
+      (existing.activeDeviceId === body.deviceId || isRecentlyUpdated)
     ) {
       return NextResponse.json({
         ok: true,

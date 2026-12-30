@@ -28,10 +28,14 @@ let playbackState = {
   hasTrack: false,
 };
 
-// Keep audio, YouTube IFrame playback, and queue transitions active when minimized/in tray
+// Keep audio, YouTube IFrame playback, and queue transitions active when minimized
 app.commandLine.appendSwitch("autoplay-policy", "no-user-gesture-required");
 app.commandLine.appendSwitch("disable-background-timer-throttling");
 app.commandLine.appendSwitch("disable-renderer-backgrounding");
+app.commandLine.appendSwitch(
+  "disable-features",
+  "CalculateNativeWinOcclusion,IntensiveWakeUpThrottling,ThrottleDisplayNoneAndVisibilityHiddenCrossOriginIframes"
+);
 
 if (process.platform === "win32") {
   app.setAppUserModelId("com.soundtrack.desktop");
@@ -113,8 +117,7 @@ function updateTrayMenu() {
     {
       label: "Sair do Soundtrack",
       click: () => {
-        isQuitting = true;
-        app.quit();
+        quitApplication();
       },
     },
   ]);
@@ -378,12 +381,54 @@ async function startBackendServer() {
 
 function stopBackendServer() {
   if (!serverProcess) return;
-  try {
-    serverProcess.kill();
-  } catch {
-    // ignore
-  }
+  const proc = serverProcess;
   serverProcess = null;
+  try {
+    if (process.platform === "win32" && proc.pid) {
+      spawn("taskkill", ["/pid", String(proc.pid), "/T", "/F"], {
+        stdio: "ignore",
+        windowsHide: true,
+      });
+    } else {
+      proc.kill("SIGTERM");
+    }
+  } catch {
+    try {
+      proc.kill();
+    } catch {
+      // ignore
+    }
+  }
+}
+
+function quitApplication() {
+  isQuitting = true;
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    try {
+      mainWindow.webContents.setAudioMuted(true);
+      sendMediaCommand("stop");
+    } catch {
+      // ignore
+    }
+  }
+  if (tray) {
+    try {
+      tray.destroy();
+    } catch {
+      // ignore
+    }
+    tray = null;
+  }
+  stopBackendServer();
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    try {
+      mainWindow.destroy();
+    } catch {
+      // ignore
+    }
+  }
+  mainWindow = null;
+  app.quit();
 }
 
 function isAllowedExternalUrl(url) {
@@ -430,11 +475,26 @@ async function createWindow(startUrl) {
     mainWindow?.webContents.send("window:maximized-changed", false);
   });
 
-  mainWindow.on("close", (event) => {
-    if (!isQuitting && tray) {
-      event.preventDefault();
-      mainWindow?.hide();
+  mainWindow.on("close", () => {
+    isQuitting = true;
+    try {
+      mainWindow?.webContents.setAudioMuted(true);
+    } catch {
+      // ignore
     }
+    if (tray) {
+      try {
+        tray.destroy();
+      } catch {
+        // ignore
+      }
+      tray = null;
+    }
+    stopBackendServer();
+  });
+
+  mainWindow.on("closed", () => {
+    mainWindow = null;
   });
 
   mainWindow.on("show", () => {
@@ -464,17 +524,11 @@ ipcMain.on("window:toggle-maximize", () => {
 });
 
 ipcMain.on("window:close", () => {
-  if (!mainWindow) return;
-  if (tray && !isQuitting) {
-    mainWindow.hide();
-  } else {
-    mainWindow.close();
-  }
+  quitApplication();
 });
 
 ipcMain.on("app:quit", () => {
-  isQuitting = true;
-  app.quit();
+  quitApplication();
 });
 
 ipcMain.handle("window:is-maximized", () => {
@@ -529,11 +583,20 @@ app.on("before-quit", () => {
 
 app.on("will-quit", () => {
   globalShortcut.unregisterAll();
+  if (tray) {
+    try {
+      tray.destroy();
+    } catch {
+      // ignore
+    }
+    tray = null;
+  }
   stopBackendServer();
 });
 
 app.on("window-all-closed", () => {
-  if (process.platform !== "darwin" && isQuitting) {
+  stopBackendServer();
+  if (process.platform !== "darwin") {
     app.quit();
   }
 });

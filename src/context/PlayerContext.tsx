@@ -294,11 +294,25 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   audioOutputPlatformRef.current = audioOutputPlatform;
   const connectedPeersRef = useRef<LivePeerDevice[]>([]);
   connectedPeersRef.current = connectedPeers;
+  const tracksRef = useRef<TrackItem[]>([]);
+  tracksRef.current = tracks;
+  const peerDisconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const audioOutputChangedAtRef = useRef<number>(0);
+  const audioOutputLockUntilRef = useRef<number>(0);
+  const lastTransferSeqRef = useRef<number>(-1);
+  const liveSyncReceivedRef = useRef<boolean>(false);
   const lastRemoteSeqByDeviceRef = useRef<Map<string, number>>(new Map());
   const cloudPersistTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const hydratedFromCloudRef = useRef<boolean>(false);
   const historyRef = useRef<TrackItem[]>([]);
   historyRef.current = history;
+  const isSwitchingVideoRef = useRef<boolean>(false);
+  const switchingVideoStartedAtRef = useRef<number>(0);
+  const mediaClockAnchorRef = useRef<{
+    mediaTime: number;
+    perfNow: number;
+    lastYtRaw: number;
+  }>({ mediaTime: 0, perfNow: 0, lastYtRaw: -1 });
 
   // Smooth fade-out on pause (0.4s) & micro fade-in on resume (0.18s)
   const volumeFadeRafRef = useRef<number | null>(null);
@@ -306,11 +320,12 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   // Tracks whether a pause was explicitly requested by the user/remote vs Android background auto-pause
   const intentionalPauseRef = useRef<boolean>(false);
 
+  // Stay in Remote Control mode whenever audioOutputDeviceId belongs to another device,
+  // even while Presence is still syncing or briefly hiccups (prevents ping-pong takeovers).
   const isRemoteControlling = useMemo(() => {
     if (!audioOutputDeviceId || !localDeviceId) return false;
-    if (audioOutputDeviceId === localDeviceId) return false;
-    return connectedPeers.some((p) => p.deviceId === audioOutputDeviceId);
-  }, [audioOutputDeviceId, localDeviceId, connectedPeers]);
+    return audioOutputDeviceId !== localDeviceId;
+  }, [audioOutputDeviceId, localDeviceId]);
 
   const isRemoteControllingRef = useRef<boolean>(false);
   isRemoteControllingRef.current = isRemoteControlling;
@@ -349,6 +364,19 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         isActiveAudio: !selfActive && audioOutputDeviceId === peer.deviceId,
       });
     }
+    if (
+      !selfActive &&
+      audioOutputDeviceId &&
+      !list.some((d) => d.deviceId === audioOutputDeviceId)
+    ) {
+      list.push({
+        deviceId: audioOutputDeviceId,
+        deviceName: audioOutputDeviceName || "Dispositivo ativo",
+        platform: audioOutputPlatform || "web",
+        isSelf: false,
+        isActiveAudio: true,
+      });
+    }
     return list;
   }, [
     localDeviceId,
@@ -357,6 +385,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     connectedPeers,
     isRemoteControlling,
     audioOutputDeviceId,
+    audioOutputDeviceName,
+    audioOutputPlatform,
   ]);
 
   const showToast = useCallback((msg: string) => {
@@ -699,6 +729,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         audioOutputDeviceName: string | null;
         audioOutputPlatform: "desktop" | "mobile" | "web" | null;
         seq: number;
+        reason: LiveSyncReason;
       }>,
       immediate = false
     ) => {
@@ -746,6 +777,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         deviceName: resolvedOutputName ?? identity.deviceName,
         platform: resolvedOutputPlatform ?? identity.platform,
         seq: overrides?.seq ?? syncSeqRef.current,
+        reason: overrides?.reason,
       };
 
       const sendNow = () => {
@@ -894,6 +926,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
             audioOutputDeviceName: resolvedOutputName,
             audioOutputPlatform: resolvedOutputPlatform,
             seq,
+            reason,
           },
           reason === "track_change" ||
             reason === "play_pause" ||
@@ -933,7 +966,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         if (
           cloudSession?.currentTrack &&
           isValidYouTubeId(cloudSession.currentTrack.youtubeId) &&
-          !hydratedFromCloudRef.current
+          !hydratedFromCloudRef.current &&
+          !liveSyncReceivedRef.current
         ) {
           hydratedFromCloudRef.current = true;
           restoredFromStorageRef.current = true;
@@ -959,13 +993,26 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
             setActiveDeviceName(cloudSession.activeDeviceName);
           }
 
-          // If another online peer currently owns audio output, stay in remote mode without local autoplay
+          // Use serverNowMs consistently to eliminate PC <-> Android <-> Server clock skew
+          const refNowMs =
+            typeof cloudData.serverNowMs === "number" ? cloudData.serverNowMs : Date.now();
+          const sessionAgeMs =
+            typeof cloudSession.updatedAtMs === "number"
+              ? Math.max(0, refNowMs - cloudSession.updatedAtMs)
+              : Number.POSITIVE_INFINITY;
+
+          // If another peer is online OR was actively playing in the last 60s, enter Remote Control mode
+          // without hijacking audio output locally. If that peer actually closed, Presence sync + grace timer
+          // will cleanly return local control in paused state.
+          const isRecentCloudOwner =
+            Boolean(cloudSession.isPlaying) && sessionAgeMs < 60_000;
           const peerOwnsCloudSession =
             Boolean(cloudSession.activeDeviceId) &&
             cloudSession.activeDeviceId !== identity.deviceId &&
-            connectedPeersRef.current.some(
+            (connectedPeersRef.current.some(
               (p) => p.deviceId === cloudSession.activeDeviceId
-            );
+            ) ||
+              isRecentCloudOwner);
 
           if (peerOwnsCloudSession) {
             const ownerPeer = connectedPeersRef.current.find(
@@ -975,11 +1022,26 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
             setAudioOutputDeviceName(
               ownerPeer?.deviceName || cloudSession.activeDeviceName || "Dispositivo"
             );
-            setAudioOutputPlatform(ownerPeer?.platform || "web");
+            setAudioOutputPlatform(
+              ownerPeer?.platform || cloudSession.activePlatform || "web"
+            );
+            audioOutputDeviceIdRef.current = cloudSession.activeDeviceId;
+            audioOutputDeviceNameRef.current =
+              ownerPeer?.deviceName || cloudSession.activeDeviceName || "Dispositivo";
+            audioOutputPlatformRef.current =
+              ownerPeer?.platform || cloudSession.activePlatform || "web";
+            isRemoteControllingRef.current = true;
+            audioOutputChangedAtRef.current = Date.now();
           }
 
           const cloudPos = Math.max(0, Number(cloudSession.positionSec) || 0);
           setCurrentTime(cloudPos);
+          currentTimeRef.current = cloudPos;
+          mediaClockAnchorRef.current = {
+            mediaTime: cloudPos,
+            perfNow: typeof performance !== "undefined" ? performance.now() : 0,
+            lastYtRaw: -1,
+          };
           resumeSeekSecRef.current = cloudPos;
           setDuration(cloudSession.durationSec || freshTrack.durationSec || 0);
 
@@ -1002,12 +1064,13 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
             repeatRef.current = cloudSession.repeat;
           }
 
-          // Auto-play immediately if the cloud session is actively playing (updated within 3 minutes)
-          // AND no other online peer is currently outputting audio
+          // Only auto-play locally on boot if THIS same device owned the session recently, or no other peer owned it
           const recentlyActive =
             Boolean(cloudSession.isPlaying) &&
-            typeof cloudSession.updatedAtMs === "number" &&
-            (cloudData.serverNowMs || Date.now()) - cloudSession.updatedAtMs < 180_000;
+            sessionAgeMs < 180_000 &&
+            (!cloudSession.activeDeviceId ||
+              cloudSession.activeDeviceId === identity.deviceId ||
+              peerOwnsCloudSession);
 
           if (peerOwnsCloudSession) {
             setIsPlaying(recentlyActive);
@@ -1113,7 +1176,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     let disposed = false;
 
     const handleEmbedFallback = async (failedCode: number) => {
-      if (![100, 101, 150].includes(failedCode)) {
+      isSwitchingVideoRef.current = false;
+      if (![100, 101, 150, 152, 153].includes(failedCode)) {
         setIsBuffering(false);
         setIsPlaying(false);
         return;
@@ -1179,6 +1243,14 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           onReady: (e) => {
             if (disposed) return;
             playerReadyRef.current = true;
+            const iframeEl = ytHostRef.current?.querySelector("iframe");
+            if (iframeEl) {
+              iframeEl.setAttribute(
+                "allow",
+                "autoplay; encrypted-media; fullscreen; picture-in-picture"
+              );
+              iframeEl.setAttribute("referrerpolicy", "strict-origin-when-cross-origin");
+            }
             try {
               e.target.setVolume(volumeRef.current);
               if (isMutedRef.current) e.target.mute();
@@ -1191,6 +1263,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
               loadedVideoIdRef.current = pending.videoId;
               const startSec = pending.startSeconds ?? 0;
               if (pending.autoplay && !useNativeAudioRef.current && !isRemoteControllingRef.current) {
+                isSwitchingVideoRef.current = true;
+                switchingVideoStartedAtRef.current = performance.now();
                 e.target.loadVideoById({
                   videoId: pending.videoId,
                   startSeconds: startSec,
@@ -1219,6 +1293,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
             if (!YTState) return;
             // If acting as remote control or using native ExoPlayer, never let YouTube iframe play audio
             if (isRemoteControllingRef.current || useNativeAudioRef.current) {
+              isSwitchingVideoRef.current = false;
               if (e.data === YTState.PLAYING) {
                 try {
                   e.target.pauseVideo();
@@ -1231,28 +1306,40 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
             if (e.data === YTState.PLAYING) {
               // Ignore PLAYING events fired while smoothly fading out to pause
               if (isFadingOutRef.current) return;
+              isSwitchingVideoRef.current = false;
               intentionalPauseRef.current = false;
               setIsPlaying(true);
               setIsBuffering(false);
               const d = e.target.getDuration?.() ?? 0;
-              if (d > 0) setDuration(d);
+              if (d > 0) {
+                setDuration(d);
+                durationRef.current = d;
+              }
 
+              let actual = e.target.getCurrentTime?.() ?? 0;
               if (resumeSeekSecRef.current > 1) {
                 const targetSec = resumeSeekSecRef.current;
                 resumeSeekSecRef.current = 0;
-                const actual = e.target.getCurrentTime?.() ?? 0;
                 if (Math.abs(actual - targetSec) > 2) {
                   try {
                     e.target.seekTo(targetSec, true);
+                    actual = targetSec;
                     setCurrentTime(targetSec);
+                    currentTimeRef.current = targetSec;
                   } catch {
                     // ignore
                   }
                 }
               }
+              mediaClockAnchorRef.current = {
+                mediaTime: Math.max(0, actual),
+                perfNow: performance.now(),
+                lastYtRaw: actual,
+              };
             } else if (e.data === YTState.BUFFERING) {
               if (!isFadingOutRef.current) setIsBuffering(true);
             } else if (e.data === YTState.PAUSED) {
+              isSwitchingVideoRef.current = false;
               // On Android APK, YouTube's iframe pauses when the app goes to background.
               // If the user did not intentionally pause, immediately resume playback!
               if (
@@ -1269,12 +1356,22 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
                 }
                 return;
               }
+              const pausedT = e.target.getCurrentTime?.();
+              if (typeof pausedT === "number" && !Number.isNaN(pausedT) && pausedT >= 0) {
+                mediaClockAnchorRef.current = {
+                  mediaTime: pausedT,
+                  perfNow: performance.now(),
+                  lastYtRaw: pausedT,
+                };
+              }
               setIsPlaying(false);
               setIsBuffering(false);
               savePlaybackSnapshot();
             } else if (e.data === YTState.CUED) {
+              isSwitchingVideoRef.current = false;
               setIsBuffering(false);
             } else if (e.data === YTState.ENDED) {
+              isSwitchingVideoRef.current = false;
               intentionalPauseRef.current = true;
               setIsPlaying(false);
               setIsBuffering(false);
@@ -1287,6 +1384,15 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           },
         },
       });
+
+      const createdIframe = ytHostRef.current?.querySelector("iframe");
+      if (createdIframe) {
+        createdIframe.setAttribute(
+          "allow",
+          "autoplay; encrypted-media; fullscreen; picture-in-picture"
+        );
+        createdIframe.setAttribute("referrerpolicy", "strict-origin-when-cross-origin");
+      }
     };
 
     if (window.YT?.Player) {
@@ -1319,52 +1425,94 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     };
   }, [savePlaybackSnapshot]);
 
-  // Poll playback time at 100ms while playing (or advance virtual clock in Remote Control mode)
+  // High-precision monotonic playback clock (immune to timer jitter, track-switch bleed, and OOPIF postMessage cadence)
   useEffect(() => {
+    let lastTickPerf = performance.now();
+
     const interval = setInterval(
       () => {
+        const nowPerf = performance.now();
+        const dtSec = Math.min(0.5, Math.max(0, (nowPerf - lastTickPerf) / 1000));
+        lastTickPerf = nowPerf;
+
         if (isRemoteControllingRef.current) {
-          if (isPlaying) {
+          if (isPlaying && !isBuffering) {
             setCurrentTime((prev) => {
               const maxDur = durationRef.current || 0;
-              const next = prev + 0.1;
-              return maxDur > 0 ? Math.min(maxDur, next) : next;
+              const next = prev + dtSec;
+              const resolved = maxDur > 0 ? Math.min(maxDur, next) : next;
+              currentTimeRef.current = resolved;
+              return resolved;
             });
           }
           return;
         }
 
         if (useNativeAudioRef.current) {
-          if (isPlaying) {
-            listenedAccRef.current += 0.1;
+          if (isPlaying && !isBuffering) {
+            listenedAccRef.current += dtSec;
           }
           return;
         }
 
         if (!playerRef.current || !playerReadyRef.current) return;
-        try {
-          const t = playerRef.current.getCurrentTime?.() ?? 0;
-          const d = playerRef.current.getDuration?.() ?? 0;
-          if (d > 0 && !Number.isNaN(d)) setDuration(d);
 
-          if (!isPlaying && resumeSeekSecRef.current > 0 && t < 1) {
+        // While loadVideoById is switching videos, never read the previous track's stale time or duration
+        if (isSwitchingVideoRef.current) {
+          if (nowPerf - switchingVideoStartedAtRef.current < 4000) {
+            return;
+          }
+          isSwitchingVideoRef.current = false;
+        }
+
+        try {
+          const rawT = playerRef.current.getCurrentTime?.() ?? 0;
+          const d = playerRef.current.getDuration?.() ?? 0;
+          if (d > 0 && !Number.isNaN(d)) {
+            setDuration(d);
+            durationRef.current = d;
+          }
+
+          if (!isPlaying && resumeSeekSecRef.current > 0 && rawT < 1) {
             return;
           }
 
-          if (!Number.isNaN(t) && t >= 0 && (isPlaying || t > 0)) {
-            setCurrentTime(t);
+          if (!Number.isNaN(rawT) && rawT >= 0) {
+            const anchor = mediaClockAnchorRef.current;
+            const ytAdvanced = Math.abs(rawT - anchor.lastYtRaw) > 0.005;
+
+            if (ytAdvanced || !isPlaying || isBuffering) {
+              mediaClockAnchorRef.current = {
+                mediaTime: rawT,
+                perfNow: nowPerf,
+                lastYtRaw: rawT,
+              };
+              if (isPlaying || rawT > 0) {
+                setCurrentTime(rawT);
+                currentTimeRef.current = rawT;
+              }
+            } else if (isPlaying && !isBuffering) {
+              const interp =
+                anchor.mediaTime +
+                Math.min(1.2, Math.max(0, (nowPerf - anchor.perfNow) / 1000));
+              const maxDur = d > 0 ? d : durationRef.current || 0;
+              const nextT = maxDur > 0 ? Math.min(maxDur, interp) : interp;
+              setCurrentTime(nextT);
+              currentTimeRef.current = nextT;
+            }
           }
-          if (isPlaying) {
-            listenedAccRef.current += 0.1;
+
+          if (isPlaying && !isBuffering) {
+            listenedAccRef.current += dtSec;
           }
         } catch {
           // ignore player not ready
         }
       },
-      isPlaying ? 100 : 500
+      isPlaying ? 80 : 400
     );
     return () => clearInterval(interval);
-  }, [isPlaying]);
+  }, [isPlaying, isBuffering]);
 
   // Fetch lyrics whenever currentTrack changes
   useEffect(() => {
@@ -1591,7 +1739,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           trackMeta ??
           (currentTrackRef.current?.youtubeId === youtubeId
             ? currentTrackRef.current
-            : tracks.find((t) => t.youtubeId === youtubeId));
+            : tracksRef.current.find((t) => t.youtubeId === youtubeId));
         nativeLoadedYoutubeIdRef.current = youtubeId;
         window.SoundtrackAndroidNative?.nativeLoadTrack?.(
           youtubeId,
@@ -1606,6 +1754,13 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         return;
       }
 
+      isSwitchingVideoRef.current = true;
+      switchingVideoStartedAtRef.current = performance.now();
+      mediaClockAnchorRef.current = {
+        mediaTime: Math.max(0, startSeconds),
+        perfNow: performance.now(),
+        lastYtRaw: -1,
+      };
       setIsBuffering(true);
       intentionalPauseRef.current = false;
       if (playerRef.current && playerReadyRef.current) {
@@ -1619,13 +1774,14 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           }
           playerRef.current.playVideo();
         } catch {
+          isSwitchingVideoRef.current = false;
           setIsBuffering(false);
         }
       } else {
         pendingActionRef.current = { videoId: youtubeId, autoplay: true, startSeconds };
       }
     },
-    [cancelVolumeFade, tracks]
+    [cancelVolumeFade]
   );
 
   const startTrackAndQueue = useCallback(
@@ -1637,6 +1793,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     ) => {
       if (lastTrackIdRef.current && lastTrackIdRef.current !== firstTrack.id) {
         flushPlayEvent(lastTrackIdRef.current, false);
+        setLyrics(null);
       }
       if (currentTrackRef.current && currentTrackRef.current.id !== firstTrack.id) {
         const prevCurr = currentTrackRef.current;
@@ -1649,7 +1806,9 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       lastTrackIdRef.current = firstTrack.id;
       setCurrentTrack(firstTrack);
       setCurrentTime(0);
+      currentTimeRef.current = 0;
       setDuration(firstTrack.durationSec || 0);
+      durationRef.current = firstTrack.durationSec || 0;
 
       if (sourceName) {
         setQueueSourceName(sourceName);
@@ -1689,6 +1848,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
       if (lastTrackIdRef.current && lastTrackIdRef.current !== track.id) {
         flushPlayEvent(lastTrackIdRef.current, false);
+        setLyrics(null);
       }
       if (currentTrackRef.current && currentTrackRef.current.id !== track.id) {
         const prevCurr = currentTrackRef.current;
@@ -1702,7 +1862,9 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       setCurrentTrack(track);
       setTracks((prev) => (prev.some((t) => t.id === track.id) ? prev : [track, ...prev]));
       setCurrentTime(0);
+      currentTimeRef.current = 0;
       setDuration(track.durationSec || 0);
+      durationRef.current = track.durationSec || 0;
 
       if (sourceName) {
         setQueueSourceName(sourceName);
@@ -1759,6 +1921,9 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
       if (currentTrack) {
         flushPlayEvent(currentTrack.id, false);
+        if (currentTrack.id !== chosen.id) {
+          setLyrics(null);
+        }
         setHistory((prev) =>
           [currentTrack, ...prev.filter((t) => t.id !== currentTrack.id)].slice(0, 25)
         );
@@ -1769,7 +1934,9 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       setCurrentTrack(chosen);
       setQueueEntries(remaining);
       setCurrentTime(0);
+      currentTimeRef.current = 0;
       setDuration(chosen.durationSec || 0);
+      durationRef.current = chosen.durationSec || 0;
       loadAndPlayVideo(chosen.youtubeId, 0);
       emitLiveSync("track_change", {
         currentTrack: chosen,
@@ -1935,6 +2102,12 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
     if (repeat === "one") {
       setCurrentTime(0);
+      currentTimeRef.current = 0;
+      mediaClockAnchorRef.current = {
+        mediaTime: 0,
+        perfNow: performance.now(),
+        lastYtRaw: 0,
+      };
       if (useNativeAudioRef.current) {
         window.SoundtrackAndroidNative?.nativeSeekTo?.(0);
         window.SoundtrackAndroidNative?.nativePlay?.();
@@ -1949,6 +2122,9 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     if (queueEntries.length > 0) {
       const next = queueEntries[0].track;
       const remaining = queueEntries.slice(1);
+      if (currentTrack.id !== next.id) {
+        setLyrics(null);
+      }
       const nextHist = [
         currentTrack,
         ...historyRef.current.filter((t) => t.id !== currentTrack.id),
@@ -1958,7 +2134,9 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       lastTrackIdRef.current = next.id;
       setQueueEntries(remaining);
       setCurrentTime(0);
+      currentTimeRef.current = 0;
       setDuration(next.durationSec || 0);
+      durationRef.current = next.durationSec || 0;
       loadAndPlayVideo(next.youtubeId, 0);
       emitLiveSync("track_change", {
         currentTrack: next,
@@ -1995,6 +2173,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     let fallbackTimer: ReturnType<typeof setTimeout> | null = null;
     const handler = () => {
+      if (isRemoteControllingRef.current) return;
       const localId = getLocalDeviceIdentity().deviceId;
       const isLeaderOrSolo =
         connectedPeersRef.current.length === 0 ||
@@ -2005,7 +2184,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       } else {
         const endedTrackId = currentTrackRef.current?.id;
         fallbackTimer = setTimeout(() => {
-          if (currentTrackRef.current?.id === endedTrackId) {
+          if (currentTrackRef.current?.id === endedTrackId && !isRemoteControllingRef.current) {
             nextTrack();
           }
         }, 1600);
@@ -2027,11 +2206,20 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         playerRef.current?.seekTo(0, true);
       }
       setCurrentTime(0);
+      currentTimeRef.current = 0;
+      mediaClockAnchorRef.current = {
+        mediaTime: 0,
+        perfNow: performance.now(),
+        lastYtRaw: 0,
+      };
       emitLiveSync("seek", { positionSec: 0 });
       return;
     }
     if (history.length > 0) {
       const [prev, ...rest] = history;
+      if (currentTrack && currentTrack.id !== prev.id) {
+        setLyrics(null);
+      }
       const nextQueue = currentTrack
         ? [currentTrack, ...queueRef.current]
         : queueRef.current;
@@ -2042,7 +2230,9 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       setCurrentTrack(prev);
       lastTrackIdRef.current = prev.id;
       setCurrentTime(0);
+      currentTimeRef.current = 0;
       setDuration(prev.durationSec || 0);
+      durationRef.current = prev.durationSec || 0;
       loadAndPlayVideo(prev.youtubeId, 0);
       emitLiveSync("track_change", {
         currentTrack: prev,
@@ -2059,6 +2249,11 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     (sec: number) => {
       setCurrentTime(sec);
       currentTimeRef.current = sec;
+      mediaClockAnchorRef.current = {
+        mediaTime: Math.max(0, sec),
+        perfNow: performance.now(),
+        lastYtRaw: sec,
+      };
       if (!isPlaying) {
         resumeSeekSecRef.current = sec;
       }
@@ -2137,6 +2332,15 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
       const track = currentTrackRef.current;
       const wasPlaying = isPlayingRef.current;
+
+      if (peerDisconnectTimerRef.current) {
+        clearTimeout(peerDisconnectTimerRef.current);
+        peerDisconnectTimerRef.current = null;
+      }
+      const nowMs = Date.now();
+      audioOutputChangedAtRef.current = nowMs;
+      audioOutputLockUntilRef.current = nowMs + 5000;
+      lastTransferSeqRef.current = syncSeqRef.current + 1;
 
       if (targetDeviceId === identity.deviceId) {
         // Pull audio output TO this device
@@ -2736,9 +2940,16 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const isPlayingRef = useRef(isPlaying);
   const silentAudioRef = useRef<HTMLAudioElement | null>(null);
 
-  // Silent <audio> anchor so Chromium/Electron promotes this frame's MediaSession to Windows SMTC
+  // Silent <audio> anchor ONLY on Desktop Electron so Chromium promotes this frame's MediaSession to Windows SMTC
+  // (Never run on Mobile Android/iOS, where a secondary <audio> element competes with WebView/OS audio focus)
   useEffect(() => {
-    if (typeof window === "undefined" || typeof Audio === "undefined") return;
+    if (
+      typeof window === "undefined" ||
+      typeof Audio === "undefined" ||
+      !window.soundtrackDesktop?.isDesktop
+    ) {
+      return;
+    }
 
     const sampleRate = 8000;
     const numSamples = sampleRate;
@@ -2780,419 +2991,555 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     };
   }, []);
 
-  // Supabase Realtime Live Connection (Desktop <-> Mobile instant sync & Soundtrack Connect)
+  const applyRemotePlaybackRef = useRef<(payload: LivePlaybackPayload) => void>(() => {});
+  const applyRemoteCatalogRef = useRef<(payload: LiveCatalogPayload) => void>(() => {});
+  const emitLiveSyncRef = useRef(emitLiveSync);
+
   useEffect(() => {
-    const applyRemotePlayback = (payload: LivePlaybackPayload) => {
-      if (!payload.currentTrack || !isValidYouTubeId(payload.currentTrack.youtubeId)) {
+    emitLiveSyncRef.current = emitLiveSync;
+  }, [emitLiveSync]);
+
+  useEffect(() => {
+    applyRemotePlaybackRef.current = (payload: LivePlaybackPayload) => {
+    if (!payload.currentTrack || !isValidYouTubeId(payload.currentTrack.youtubeId)) {
+      return;
+    }
+
+    const localIdentity = getLocalDeviceIdentity();
+    const prevSeq = lastRemoteSeqByDeviceRef.current.get(payload.deviceId) ?? -1;
+    if (
+      payload.reason !== "peer_welcome" &&
+      payload.reason !== "device_transfer" &&
+      payload.seq <= prevSeq
+    ) {
+      return;
+    }
+    lastRemoteSeqByDeviceRef.current.set(payload.deviceId, payload.seq);
+
+    const rawTargetOutputId = payload.audioOutputDeviceId ?? payload.deviceId;
+    const rawTargetOutputName = payload.audioOutputDeviceName ?? payload.deviceName;
+    const rawTargetOutputPlatform = payload.audioOutputPlatform ?? payload.platform;
+    const currentOutputId = audioOutputDeviceIdRef.current ?? localIdentity.deviceId;
+    const nowMs = Date.now();
+    const isLocked = nowMs < audioOutputLockUntilRef.current;
+
+    let targetOutputId = rawTargetOutputId;
+    let targetOutputName = rawTargetOutputName;
+    let targetOutputPlatform = rawTargetOutputPlatform;
+
+    if (payload.reason === "device_transfer") {
+      if (payload.seq <= lastTransferSeqRef.current) {
         return;
       }
+      lastTransferSeqRef.current = payload.seq;
+      audioOutputChangedAtRef.current = nowMs;
+      audioOutputLockUntilRef.current = nowMs + 5000;
+    } else if (rawTargetOutputId !== currentOutputId) {
+      // Never allow passive messages or in-flight commands to override an explicit recent device transfer lock
+      if (isLocked) {
+        if (payload.reason === "heartbeat" || payload.reason === "peer_welcome") {
+          return;
+        }
+        targetOutputId = currentOutputId;
+        targetOutputName = audioOutputDeviceNameRef.current ?? localIdentity.deviceName;
+        targetOutputPlatform = audioOutputPlatformRef.current ?? localIdentity.platform;
+      } else if (payload.reason === "heartbeat") {
+        // Paused heartbeats never take audio ownership
+        if (!payload.isPlaying) {
+          return;
+        }
+        // If this device is actively playing locally, only yield if a remote peer is actively playing with a newer seq
+        const localActivelyOwns =
+          currentOutputId === localIdentity.deviceId && isPlayingRef.current;
+        if (localActivelyOwns && payload.seq < syncSeqRef.current) {
+          return;
+        }
+        audioOutputChangedAtRef.current = nowMs;
+      } else if (payload.reason === "peer_welcome") {
+        // Do not let a welcoming peer hijack this device if this device is already actively playing locally
+        if (currentOutputId === localIdentity.deviceId && isPlayingRef.current) {
+          return;
+        }
+        audioOutputChangedAtRef.current = nowMs;
+      } else {
+        audioOutputChangedAtRef.current = nowMs;
+      }
+    }
 
-      const localIdentity = getLocalDeviceIdentity();
-      const prevSeq = lastRemoteSeqByDeviceRef.current.get(payload.deviceId) ?? -1;
+    liveSyncReceivedRef.current = true;
+    if (payload.seq >= syncSeqRef.current) {
+      syncSeqRef.current = payload.seq;
+    }
+
+    if (peerDisconnectTimerRef.current && targetOutputId === localIdentity.deviceId) {
+      clearTimeout(peerDisconnectTimerRef.current);
+      peerDisconnectTimerRef.current = null;
+    }
+
+    const shouldPlayLocally = targetOutputId === localIdentity.deviceId;
+
+    setAudioOutputDeviceId(targetOutputId);
+    setAudioOutputDeviceName(targetOutputName);
+    setAudioOutputPlatform(targetOutputPlatform);
+    audioOutputDeviceIdRef.current = targetOutputId;
+    audioOutputDeviceNameRef.current = targetOutputName;
+    audioOutputPlatformRef.current = targetOutputPlatform;
+    isRemoteControllingRef.current = !shouldPlayLocally;
+
+    activeLeaderIdRef.current = targetOutputId;
+    setActiveDeviceName(targetOutputName);
+    suppressBroadcastUntilRef.current = Date.now() + 900;
+
+    // Volume / Mute sync (remote control <-> active audio output)
+    if (typeof payload.volume === "number" || typeof payload.isMuted === "boolean") {
+      const nextVol =
+        typeof payload.volume === "number"
+          ? Math.max(0, Math.min(100, Math.round(payload.volume)))
+          : volumeRef.current;
+      const nextMuted =
+        typeof payload.isMuted === "boolean" ? payload.isMuted : isMutedRef.current;
+
+      if (payload.reason === "volume_change" || !shouldPlayLocally) {
+        setVolume(nextVol);
+        volumeRef.current = nextVol;
+        setIsMuted(nextMuted);
+        isMutedRef.current = nextMuted;
+        if (shouldPlayLocally && useNativeAudioRef.current) {
+          window.SoundtrackAndroidNative?.nativeSetVolume?.(nextVol, nextMuted);
+        } else if (shouldPlayLocally && playerRef.current && playerReadyRef.current) {
+          cancelVolumeFade();
+          try {
+            if (nextMuted || nextVol === 0) {
+              playerRef.current.mute();
+            } else {
+              playerRef.current.unMute();
+              playerRef.current.setVolume(nextVol);
+            }
+          } catch {
+            // ignore
+          }
+        }
+      }
+    }
+
+    if (payload.reason === "volume_change") {
+      return;
+    }
+
+    const incomingTrack = payload.currentTrack;
+    setTracks((prev) => {
+      const existingIdx = prev.findIndex((t) => t.id === incomingTrack.id);
+      if (existingIdx === -1) {
+        return [incomingTrack, ...prev];
+      }
+      const existing = prev[existingIdx];
       if (
-        payload.reason !== "peer_welcome" &&
-        payload.reason !== "device_transfer" &&
-        payload.seq <= prevSeq
+        existing.youtubeId === incomingTrack.youtubeId &&
+        existing.isLiked === incomingTrack.isLiked &&
+        existing.title === incomingTrack.title &&
+        existing.artist === incomingTrack.artist &&
+        existing.coverUrl === incomingTrack.coverUrl &&
+        existing.durationSec === incomingTrack.durationSec
       ) {
-        return;
+        return prev;
       }
-      lastRemoteSeqByDeviceRef.current.set(payload.deviceId, payload.seq);
-      if (payload.seq >= syncSeqRef.current) {
-        syncSeqRef.current = payload.seq;
-      }
+      const copy = [...prev];
+      copy[existingIdx] = incomingTrack;
+      return copy;
+    });
 
-      const targetOutputId = payload.audioOutputDeviceId ?? payload.deviceId;
-      const targetOutputName = payload.audioOutputDeviceName ?? payload.deviceName;
-      const targetOutputPlatform = payload.audioOutputPlatform ?? payload.platform;
-      const shouldPlayLocally = targetOutputId === localIdentity.deviceId;
+    if (Array.isArray(payload.queue)) {
+      setQueueEntries(toQueueEntries(payload.queue));
+      sourceListRef.current = [incomingTrack, ...payload.queue];
+    }
+    if (Array.isArray(payload.history)) {
+      setHistory(payload.history);
+    }
+    if (payload.queueSourceName) {
+      setQueueSourceName(payload.queueSourceName);
+    }
+    setShuffle(Boolean(payload.shuffle));
+    shuffleRef.current = Boolean(payload.shuffle);
+    setRepeat(payload.repeat);
+    repeatRef.current = payload.repeat;
 
-      setAudioOutputDeviceId(targetOutputId);
-      setAudioOutputDeviceName(targetOutputName);
-      setAudioOutputPlatform(targetOutputPlatform);
-      audioOutputDeviceIdRef.current = targetOutputId;
-      audioOutputDeviceNameRef.current = targetOutputName;
-      audioOutputPlatformRef.current = targetOutputPlatform;
-      isRemoteControllingRef.current = !shouldPlayLocally;
+    const targetSec = Math.max(
+      0,
+      payload.positionSec + (payload.isPlaying ? 0.08 : 0)
+    );
+    if (payload.durationSec > 0) {
+      setDuration(payload.durationSec);
+      durationRef.current = payload.durationSec;
+    }
 
-      activeLeaderIdRef.current = targetOutputId;
-      setActiveDeviceName(targetOutputName);
-      suppressBroadcastUntilRef.current = Date.now() + 900;
+    const isDifferentTrack =
+      !currentTrackRef.current ||
+      currentTrackRef.current.youtubeId !== incomingTrack.youtubeId ||
+      currentTrackRef.current.id !== incomingTrack.id;
 
-      // Volume / Mute sync (remote control <-> active audio output)
-      if (typeof payload.volume === "number" || typeof payload.isMuted === "boolean") {
-        const nextVol =
-          typeof payload.volume === "number"
-            ? Math.max(0, Math.min(100, Math.round(payload.volume)))
-            : volumeRef.current;
-        const nextMuted =
-          typeof payload.isMuted === "boolean" ? payload.isMuted : isMutedRef.current;
-
-        if (payload.reason === "volume_change" || !shouldPlayLocally) {
-          setVolume(nextVol);
-          volumeRef.current = nextVol;
-          setIsMuted(nextMuted);
-          isMutedRef.current = nextMuted;
-          if (shouldPlayLocally && useNativeAudioRef.current) {
-            window.SoundtrackAndroidNative?.nativeSetVolume?.(nextVol, nextMuted);
-          } else if (shouldPlayLocally && playerRef.current && playerReadyRef.current) {
-            cancelVolumeFade();
-            try {
-              if (nextMuted || nextVol === 0) {
-                playerRef.current.mute();
-              } else {
-                playerRef.current.unMute();
-                playerRef.current.setVolume(nextVol);
-              }
-            } catch {
-              // ignore
-            }
-          }
-        }
-      }
-
-      if (payload.reason === "volume_change") {
-        return;
-      }
-
-      const incomingTrack = payload.currentTrack;
-      setTracks((prev) =>
-        prev.some((t) => t.id === incomingTrack.id)
-          ? prev.map((t) => (t.id === incomingTrack.id ? incomingTrack : t))
-          : [incomingTrack, ...prev]
-      );
-
-      if (Array.isArray(payload.queue)) {
-        setQueueEntries(toQueueEntries(payload.queue));
-        sourceListRef.current = [incomingTrack, ...payload.queue];
-      }
-      if (Array.isArray(payload.history)) {
-        setHistory(payload.history);
-      }
-      if (payload.queueSourceName) {
-        setQueueSourceName(payload.queueSourceName);
-      }
-      setShuffle(Boolean(payload.shuffle));
-      shuffleRef.current = Boolean(payload.shuffle);
-      setRepeat(payload.repeat);
-      repeatRef.current = payload.repeat;
-
-      const targetSec = Math.max(
-        0,
-        payload.positionSec + (payload.isPlaying ? 0.08 : 0)
-      );
-      if (payload.durationSec > 0) {
-        setDuration(payload.durationSec);
-      }
-
-      const isDifferentTrack =
-        !currentTrackRef.current ||
-        currentTrackRef.current.youtubeId !== incomingTrack.youtubeId ||
-        currentTrackRef.current.id !== incomingTrack.id;
-
-      // REMOTE CONTROL MODE: Another device owns audio output — silence local YT player & native ExoPlayer
-      if (!shouldPlayLocally) {
-        cancelVolumeFade();
-        intentionalPauseRef.current = true;
-        window.SoundtrackAndroidNative?.nativeStopAudio?.();
-        try {
-          playerRef.current?.pauseVideo();
-        } catch {
-          // ignore
-        }
-
-        if (isDifferentTrack) {
-          setCurrentTrack(incomingTrack);
-          lastTrackIdRef.current = incomingTrack.id;
-          if (playerRef.current && playerReadyRef.current) {
-            try {
-              loadedVideoIdRef.current = incomingTrack.youtubeId;
-              playerRef.current.cueVideoById({
-                videoId: incomingTrack.youtubeId,
-                startSeconds: Math.floor(targetSec),
-              });
-            } catch {
-              // ignore
-            }
-          } else {
-            pendingActionRef.current = {
-              videoId: incomingTrack.youtubeId,
-              autoplay: false,
-              startSeconds: Math.floor(targetSec),
-            };
-          }
-        }
-
-        setIsPlaying(Boolean(payload.isPlaying));
-        setIsBuffering(false);
-        const drift = Math.abs(currentTimeRef.current - targetSec);
-        if (
-          isDifferentTrack ||
-          payload.reason === "seek" ||
-          payload.reason === "play_pause" ||
-          payload.reason === "device_transfer" ||
-          payload.reason === "peer_welcome" ||
-          drift > 1.8
-        ) {
-          setCurrentTime(targetSec);
-          resumeSeekSecRef.current = payload.isPlaying ? 0 : targetSec;
-        }
-        return;
-      }
-
-      // THIS DEVICE IS THE ACTIVE AUDIO OUTPUT (transferred here or controlled remotely)
-      if (payload.reason === "device_transfer") {
-        showToast(`Tocando agora em ${localIdentity.deviceName}`);
+    // REMOTE CONTROL MODE: Another device owns audio output — silence local YT player & native ExoPlayer
+    if (!shouldPlayLocally) {
+      cancelVolumeFade();
+      intentionalPauseRef.current = true;
+      isSwitchingVideoRef.current = false;
+      window.SoundtrackAndroidNative?.nativeStopAudio?.();
+      try {
+        playerRef.current?.pauseVideo();
+      } catch {
+        // ignore
       }
 
       if (isDifferentTrack) {
+        setLyrics(null);
         setCurrentTrack(incomingTrack);
         lastTrackIdRef.current = incomingTrack.id;
-        setCurrentTime(targetSec);
+        if (playerRef.current && playerReadyRef.current) {
+          try {
+            loadedVideoIdRef.current = incomingTrack.youtubeId;
+            playerRef.current.cueVideoById({
+              videoId: incomingTrack.youtubeId,
+              startSeconds: Math.floor(targetSec),
+            });
+          } catch {
+            // ignore
+          }
+        } else {
+          pendingActionRef.current = {
+            videoId: incomingTrack.youtubeId,
+            autoplay: false,
+            startSeconds: Math.floor(targetSec),
+          };
+        }
+      }
 
-        if (useNativeAudioRef.current) {
+      setIsPlaying(Boolean(payload.isPlaying));
+      setIsBuffering(false);
+      const drift = Math.abs(currentTimeRef.current - targetSec);
+      if (
+        isDifferentTrack ||
+        payload.reason === "seek" ||
+        payload.reason === "play_pause" ||
+        payload.reason === "device_transfer" ||
+        payload.reason === "peer_welcome" ||
+        drift > 1.2
+      ) {
+        setCurrentTime(targetSec);
+        currentTimeRef.current = targetSec;
+        resumeSeekSecRef.current = payload.isPlaying ? 0 : targetSec;
+      }
+      return;
+    }
+
+    // THIS DEVICE IS THE ACTIVE AUDIO OUTPUT (transferred here or controlled remotely)
+    if (payload.reason === "device_transfer") {
+      showToast(`Tocando agora em ${localIdentity.deviceName}`);
+    }
+
+    if (isDifferentTrack) {
+      setLyrics(null);
+      setCurrentTrack(incomingTrack);
+      lastTrackIdRef.current = incomingTrack.id;
+      setCurrentTime(targetSec);
+      currentTimeRef.current = targetSec;
+      mediaClockAnchorRef.current = {
+        mediaTime: targetSec,
+        perfNow: performance.now(),
+        lastYtRaw: -1,
+      };
+
+      if (useNativeAudioRef.current) {
+        nativeLoadedYoutubeIdRef.current = incomingTrack.youtubeId;
+        setIsPlaying(Boolean(payload.isPlaying));
+        setIsBuffering(Boolean(payload.isPlaying));
+        window.SoundtrackAndroidNative?.nativeLoadTrack?.(
+          incomingTrack.youtubeId,
+          incomingTrack.title,
+          incomingTrack.artist,
+          incomingTrack.coverUrl,
+          targetSec,
+          Boolean(payload.isPlaying),
+          volumeRef.current,
+          isMutedRef.current
+        );
+        return;
+      }
+
+      if (payload.isPlaying) {
+        resumeSeekSecRef.current = targetSec > 1.5 ? targetSec : 0;
+        loadAndPlayVideo(incomingTrack.youtubeId, Math.floor(targetSec));
+      } else {
+        resumeSeekSecRef.current = targetSec;
+        setIsPlaying(false);
+        setIsBuffering(false);
+        if (playerRef.current && playerReadyRef.current) {
+          try {
+            loadedVideoIdRef.current = incomingTrack.youtubeId;
+            playerRef.current.cueVideoById({
+              videoId: incomingTrack.youtubeId,
+              startSeconds: Math.floor(targetSec),
+            });
+          } catch {
+            // ignore
+          }
+        } else {
+          pendingActionRef.current = {
+            videoId: incomingTrack.youtubeId,
+            autoplay: false,
+            startSeconds: Math.floor(targetSec),
+          };
+        }
+      }
+      return;
+    }
+
+    // Same track already selected locally: synchronize play/pause and timestamp
+    if (useNativeAudioRef.current) {
+      if (
+        payload.isPlaying &&
+        (!isPlayingRef.current || payload.reason === "device_transfer")
+      ) {
+        intentionalPauseRef.current = false;
+        setCurrentTime(targetSec);
+        currentTimeRef.current = targetSec;
+        setIsPlaying(true);
+        if (nativeLoadedYoutubeIdRef.current !== incomingTrack.youtubeId) {
           nativeLoadedYoutubeIdRef.current = incomingTrack.youtubeId;
-          setIsPlaying(Boolean(payload.isPlaying));
-          setIsBuffering(Boolean(payload.isPlaying));
           window.SoundtrackAndroidNative?.nativeLoadTrack?.(
             incomingTrack.youtubeId,
             incomingTrack.title,
             incomingTrack.artist,
             incomingTrack.coverUrl,
             targetSec,
-            Boolean(payload.isPlaying),
+            true,
             volumeRef.current,
             isMutedRef.current
           );
-          return;
-        }
-
-        if (payload.isPlaying) {
-          resumeSeekSecRef.current = targetSec > 1.5 ? targetSec : 0;
-          loadAndPlayVideo(incomingTrack.youtubeId, Math.floor(targetSec));
         } else {
-          resumeSeekSecRef.current = targetSec;
-          setIsPlaying(false);
-          setIsBuffering(false);
-          if (playerRef.current && playerReadyRef.current) {
-            try {
-              loadedVideoIdRef.current = incomingTrack.youtubeId;
-              playerRef.current.cueVideoById({
-                videoId: incomingTrack.youtubeId,
-                startSeconds: Math.floor(targetSec),
-              });
-            } catch {
-              // ignore
-            }
-          } else {
-            pendingActionRef.current = {
-              videoId: incomingTrack.youtubeId,
-              autoplay: false,
-              startSeconds: Math.floor(targetSec),
-            };
-          }
-        }
-        return;
-      }
-
-      // Same track already selected locally: synchronize play/pause and timestamp
-      if (useNativeAudioRef.current) {
-        if (
-          payload.isPlaying &&
-          (!isPlayingRef.current || payload.reason === "device_transfer")
-        ) {
-          intentionalPauseRef.current = false;
-          setCurrentTime(targetSec);
-          setIsPlaying(true);
-          if (nativeLoadedYoutubeIdRef.current !== incomingTrack.youtubeId) {
-            nativeLoadedYoutubeIdRef.current = incomingTrack.youtubeId;
-            window.SoundtrackAndroidNative?.nativeLoadTrack?.(
-              incomingTrack.youtubeId,
-              incomingTrack.title,
-              incomingTrack.artist,
-              incomingTrack.coverUrl,
-              targetSec,
-              true,
-              volumeRef.current,
-              isMutedRef.current
-            );
-          } else {
-            if (Math.abs(currentTimeRef.current - targetSec) > 1.5) {
-              window.SoundtrackAndroidNative?.nativeSeekTo?.(targetSec);
-            }
-            window.SoundtrackAndroidNative?.nativePlay?.();
-          }
-        } else if (!payload.isPlaying && isPlayingRef.current) {
-          intentionalPauseRef.current = true;
-          setIsPlaying(false);
-          setIsBuffering(false);
-          setCurrentTime(targetSec);
-          window.SoundtrackAndroidNative?.nativePause?.(true);
-          window.SoundtrackAndroidNative?.nativeSeekTo?.(targetSec);
-        } else {
-          const maxAllowedDrift = payload.reason === "seek" ? 0.9 : 2.8;
-          if (Math.abs(currentTimeRef.current - targetSec) > maxAllowedDrift) {
-            setCurrentTime(targetSec);
+          if (Math.abs(currentTimeRef.current - targetSec) > 1.5) {
             window.SoundtrackAndroidNative?.nativeSeekTo?.(targetSec);
           }
-        }
-        return;
-      }
-
-      const player = playerRef.current;
-      const ready = playerReadyRef.current;
-
-      if (
-        payload.isPlaying &&
-        (!isPlayingRef.current || payload.reason === "device_transfer")
-      ) {
-        cancelVolumeFade();
-        setCurrentTime(targetSec);
-        resumeSeekSecRef.current = targetSec > 1.5 ? targetSec : 0;
-        if (player && ready && loadedVideoIdRef.current === incomingTrack.youtubeId) {
-          try {
-            const actual = player.getCurrentTime?.() ?? 0;
-            if (Math.abs(actual - targetSec) > 1.5) {
-              player.seekTo(targetSec, true);
-            }
-            player.playVideo();
-            fadeInOnResume();
-          } catch {
-            loadAndPlayVideo(incomingTrack.youtubeId, Math.floor(targetSec));
-          }
-        } else {
-          loadAndPlayVideo(incomingTrack.youtubeId, Math.floor(targetSec));
+          window.SoundtrackAndroidNative?.nativePlay?.();
         }
       } else if (!payload.isPlaying && isPlayingRef.current) {
         intentionalPauseRef.current = true;
         setIsPlaying(false);
         setIsBuffering(false);
         setCurrentTime(targetSec);
-        resumeSeekSecRef.current = targetSec;
-        fadeOutAndPause(() => {
-          if (player && ready) {
-            try {
-              player.seekTo(targetSec, true);
-            } catch {
-              // ignore
-            }
-          }
-        });
+        currentTimeRef.current = targetSec;
+        window.SoundtrackAndroidNative?.nativePause?.(true);
+        window.SoundtrackAndroidNative?.nativeSeekTo?.(targetSec);
       } else {
-        const localPos =
-          ready && player
-            ? player.getCurrentTime?.() ?? currentTimeRef.current
-            : currentTimeRef.current;
         const maxAllowedDrift = payload.reason === "seek" ? 0.9 : 2.8;
-        if (Math.abs(localPos - targetSec) > maxAllowedDrift) {
+        if (Math.abs(currentTimeRef.current - targetSec) > maxAllowedDrift) {
           setCurrentTime(targetSec);
-          if (!payload.isPlaying) {
-            resumeSeekSecRef.current = targetSec;
+          currentTimeRef.current = targetSec;
+          window.SoundtrackAndroidNative?.nativeSeekTo?.(targetSec);
+        }
+      }
+      return;
+    }
+
+    const player = playerRef.current;
+    const ready = playerReadyRef.current;
+
+    if (
+      payload.isPlaying &&
+      (!isPlayingRef.current || payload.reason === "device_transfer")
+    ) {
+      cancelVolumeFade();
+      setCurrentTime(targetSec);
+      currentTimeRef.current = targetSec;
+      mediaClockAnchorRef.current = {
+        mediaTime: targetSec,
+        perfNow: performance.now(),
+        lastYtRaw: targetSec,
+      };
+      resumeSeekSecRef.current = targetSec > 1.5 ? targetSec : 0;
+      if (player && ready && loadedVideoIdRef.current === incomingTrack.youtubeId) {
+        try {
+          const actual = player.getCurrentTime?.() ?? 0;
+          if (Math.abs(actual - targetSec) > 1.5) {
+            player.seekTo(targetSec, true);
           }
-          if (player && ready && loadedVideoIdRef.current === incomingTrack.youtubeId) {
-            try {
-              player.seekTo(targetSec, true);
-            } catch {
-              // ignore
-            }
+          player.playVideo();
+          fadeInOnResume();
+        } catch {
+          loadAndPlayVideo(incomingTrack.youtubeId, Math.floor(targetSec));
+        }
+      } else {
+        loadAndPlayVideo(incomingTrack.youtubeId, Math.floor(targetSec));
+      }
+    } else if (!payload.isPlaying && isPlayingRef.current) {
+      intentionalPauseRef.current = true;
+      setIsPlaying(false);
+      setIsBuffering(false);
+      setCurrentTime(targetSec);
+      currentTimeRef.current = targetSec;
+      mediaClockAnchorRef.current = {
+        mediaTime: targetSec,
+        perfNow: performance.now(),
+        lastYtRaw: targetSec,
+      };
+      resumeSeekSecRef.current = targetSec;
+      fadeOutAndPause(() => {
+        if (player && ready) {
+          try {
+            player.seekTo(targetSec, true);
+          } catch {
+            // ignore
+          }
+        }
+      });
+    } else {
+      const localPos =
+        ready && player
+          ? player.getCurrentTime?.() ?? currentTimeRef.current
+          : currentTimeRef.current;
+      const maxAllowedDrift = payload.reason === "seek" ? 0.9 : 2.8;
+      if (Math.abs(localPos - targetSec) > maxAllowedDrift) {
+        setCurrentTime(targetSec);
+        currentTimeRef.current = targetSec;
+        mediaClockAnchorRef.current = {
+          mediaTime: targetSec,
+          perfNow: performance.now(),
+          lastYtRaw: targetSec,
+        };
+        if (!payload.isPlaying) {
+          resumeSeekSecRef.current = targetSec;
+        }
+        if (player && ready && loadedVideoIdRef.current === incomingTrack.youtubeId) {
+          try {
+            player.seekTo(targetSec, true);
+          } catch {
+            // ignore
           }
         }
       }
+    }
     };
 
-    const applyRemoteCatalog = (payload: LiveCatalogPayload) => {
-      if (payload.kind === "track_liked" && payload.track) {
-        const updated = payload.track;
-        setTracks((prev) => prev.map((t) => (t.id === updated.id ? updated : t)));
-        if (currentTrackRef.current?.id === updated.id) {
-          setCurrentTrack(updated);
-        }
-        setQueueEntries((prev) =>
-          prev.map((e) => (e.track.id === updated.id ? { ...e, track: updated } : e))
-        );
-        setPlaylists((prev) =>
-          prev.map((p) => ({
-            ...p,
-            tracks: p.tracks.map((t) => (t.id === updated.id ? updated : t)),
-          }))
-        );
-      } else if (
-        (payload.kind === "playlist_updated" || payload.kind === "playlist_created") &&
-        payload.playlist
-      ) {
-        const pl = payload.playlist;
-        setPlaylists((prev) =>
-          prev.some((p) => p.id === pl.id)
-            ? prev.map((p) => (p.id === pl.id ? pl : p))
-            : [...prev, pl]
-        );
-      } else if (payload.kind === "playlist_absorbed" && payload.playlist) {
-        const pl = payload.playlist;
-        setPlaylists((prev) => {
-          const filtered = payload.removedPlaylistId
-            ? prev.filter((p) => p.id !== payload.removedPlaylistId)
-            : prev;
-          return filtered.some((p) => p.id === pl.id)
-            ? filtered.map((p) => (p.id === pl.id ? pl : p))
-            : [...filtered, pl];
-        });
-      } else if (
-        payload.kind === "lyrics_updated" &&
-        payload.trackId &&
-        currentTrackRef.current?.id === payload.trackId
-      ) {
-        fetch(`/api/lyrics?trackId=${encodeURIComponent(payload.trackId)}`)
-          .then((r) => r.json())
-          .then((d) => {
-            if (d.lyrics) setLyrics(d.lyrics);
-          })
-          .catch(() => {});
-      } else if (payload.kind === "stats_updated") {
-        window.dispatchEvent(new CustomEvent("st-stats-updated"));
+    applyRemoteCatalogRef.current = (payload: LiveCatalogPayload) => {
+    if (payload.kind === "track_liked" && payload.track) {
+      const updated = payload.track;
+      setTracks((prev) => prev.map((t) => (t.id === updated.id ? updated : t)));
+      if (currentTrackRef.current?.id === updated.id) {
+        setCurrentTrack(updated);
       }
-    };
+      setQueueEntries((prev) =>
+        prev.map((e) => (e.track.id === updated.id ? { ...e, track: updated } : e))
+      );
+      setPlaylists((prev) =>
+        prev.map((p) => ({
+          ...p,
+          tracks: p.tracks.map((t) => (t.id === updated.id ? updated : t)),
+        }))
+      );
+    } else if (
+      (payload.kind === "playlist_updated" || payload.kind === "playlist_created") &&
+      payload.playlist
+    ) {
+      const pl = payload.playlist;
+      setPlaylists((prev) =>
+        prev.some((p) => p.id === pl.id)
+          ? prev.map((p) => (p.id === pl.id ? pl : p))
+          : [...prev, pl]
+      );
+    } else if (payload.kind === "playlist_absorbed" && payload.playlist) {
+      const pl = payload.playlist;
+      setPlaylists((prev) => {
+        const filtered = payload.removedPlaylistId
+          ? prev.filter((p) => p.id !== payload.removedPlaylistId)
+          : prev;
+        return filtered.some((p) => p.id === pl.id)
+          ? filtered.map((p) => (p.id === pl.id ? pl : p))
+          : [...filtered, pl];
+      });
+    } else if (
+      payload.kind === "lyrics_updated" &&
+      payload.trackId &&
+      currentTrackRef.current?.id === payload.trackId
+    ) {
+      fetch(`/api/lyrics?trackId=${encodeURIComponent(payload.trackId)}`)
+        .then((r) => r.json())
+        .then((d) => {
+          if (d.lyrics) setLyrics(d.lyrics);
+        })
+        .catch(() => {});
+    } else if (payload.kind === "stats_updated") {
+      window.dispatchEvent(new CustomEvent("st-stats-updated"));
+    }
+  };
+  });
 
+  // Mount-only Supabase Realtime Live Connection: never tears down or drops Presence on state changes
+  useEffect(() => {
     const handle = createLiveConnection({
-      onPlaybackSync: applyRemotePlayback,
-      onCatalogSync: applyRemoteCatalog,
-      onPeersChange: (peers) => {
+      onPlaybackSync: (payload) => applyRemotePlaybackRef.current(payload),
+      onCatalogSync: (payload) => applyRemoteCatalogRef.current(payload),
+      onPeersChange: (peers, hasSynced) => {
         setConnectedPeers(peers);
         const localIdentity = getLocalDeviceIdentity();
         const currentOutputId = audioOutputDeviceIdRef.current;
-        // If the remote active audio device disconnected, cleanly return control to this device (paused at last pos)
-        if (
-          currentOutputId &&
-          currentOutputId !== localIdentity.deviceId &&
-          !peers.some((p) => p.deviceId === currentOutputId)
-        ) {
-          setAudioOutputDeviceId(localIdentity.deviceId);
-          setAudioOutputDeviceName(localIdentity.deviceName);
-          setAudioOutputPlatform(localIdentity.platform);
-          audioOutputDeviceIdRef.current = localIdentity.deviceId;
-          audioOutputDeviceNameRef.current = localIdentity.deviceName;
-          audioOutputPlatformRef.current = localIdentity.platform;
-          isRemoteControllingRef.current = false;
-          setIsPlaying(false);
-          resumeSeekSecRef.current = currentTimeRef.current;
+
+        if (currentOutputId && currentOutputId !== localIdentity.deviceId) {
+          const ownerOnline = peers.some((p) => p.deviceId === currentOutputId);
+          if (ownerOnline) {
+            if (peerDisconnectTimerRef.current) {
+              clearTimeout(peerDisconnectTimerRef.current);
+              peerDisconnectTimerRef.current = null;
+            }
+          } else if (hasSynced && !peerDisconnectTimerRef.current) {
+            // Only start grace period (10s) after Presence initial sync has completed,
+            // so transient WebSocket/Presence hiccups never ping-pong audio back locally
+            const missingOutputId = currentOutputId;
+            peerDisconnectTimerRef.current = setTimeout(() => {
+              peerDisconnectTimerRef.current = null;
+              const stillMissing = !connectedPeersRef.current.some(
+                (p) => p.deviceId === missingOutputId
+              );
+              if (stillMissing && audioOutputDeviceIdRef.current === missingOutputId) {
+                const id = getLocalDeviceIdentity();
+                setAudioOutputDeviceId(id.deviceId);
+                setAudioOutputDeviceName(id.deviceName);
+                setAudioOutputPlatform(id.platform);
+                audioOutputDeviceIdRef.current = id.deviceId;
+                audioOutputDeviceNameRef.current = id.deviceName;
+                audioOutputPlatformRef.current = id.platform;
+                isRemoteControllingRef.current = false;
+                audioOutputChangedAtRef.current = Date.now();
+                setIsPlaying(false);
+                resumeSeekSecRef.current = currentTimeRef.current;
+              }
+            }, 10000);
+          }
+        } else if (peerDisconnectTimerRef.current) {
+          clearTimeout(peerDisconnectTimerRef.current);
+          peerDisconnectTimerRef.current = null;
         }
       },
       onStatusChange: setLiveStatus,
       onPeerStateRequest: () => {
         const localId = getLocalDeviceIdentity().deviceId;
         const isAudioOwner =
-          audioOutputDeviceIdRef.current === localId ||
-          (!audioOutputDeviceIdRef.current && isPlayingRef.current);
-        if (isAudioOwner && currentTrackRef.current) {
-          emitLiveSync("peer_welcome", undefined, false);
+          !isRemoteControllingRef.current &&
+          (audioOutputDeviceIdRef.current === localId ||
+            (!audioOutputDeviceIdRef.current && isPlayingRef.current));
+        if (isAudioOwner && currentTrackRef.current && isPlayingRef.current) {
+          emitLiveSyncRef.current("peer_welcome", undefined, false);
         }
       },
     });
 
     liveHandleRef.current = handle;
     return () => {
+      if (peerDisconnectTimerRef.current) {
+        clearTimeout(peerDisconnectTimerRef.current);
+        peerDisconnectTimerRef.current = null;
+      }
       liveHandleRef.current = null;
       handle?.dispose();
     };
-  }, [loadAndPlayVideo, emitLiveSync, cancelVolumeFade, fadeInOnResume, fadeOutAndPause, showToast]);
+  }, []);
 
   // Periodic Live Heartbeat + Cloud Position Checkpoint while playing as active audio output
   useEffect(() => {
@@ -3224,9 +3571,13 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     window.soundtrackDesktop?.syncPlaybackState(statePayload);
     if (!useNativeAudio) {
       try {
-        window.SoundtrackAndroidNative?.syncPlaybackState?.(
-          JSON.stringify(statePayload)
-        );
+        if (isRemoteControlling) {
+          window.SoundtrackAndroidNative?.stopPlaybackService?.();
+        } else {
+          window.SoundtrackAndroidNative?.syncPlaybackState?.(
+            JSON.stringify(statePayload)
+          );
+        }
       } catch {
         // ignore native bridge serialization error
       }

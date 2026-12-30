@@ -103,9 +103,9 @@ export function DesktopTitleBar() {
         </button>
         <button
           type="button"
-          onClick={() => window.soundtrackDesktop?.close()}
-          title="Minimizar para a bandeja"
-          aria-label="Fechar para a bandeja"
+          onClick={() => window.soundtrackDesktop?.quit()}
+          title="Fechar"
+          aria-label="Fechar Soundtrack"
           className="h-full w-11 flex items-center justify-center text-[#8A8A93] hover:text-white hover:bg-[#E11D48] transition-colors cursor-pointer"
         >
           <X className="w-3.5 h-3.5" />

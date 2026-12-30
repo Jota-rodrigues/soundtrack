@@ -77,14 +77,14 @@ export function NowPlayingStage() {
 
   return (
     <>
-      {/* Persistent YouTube Player Wrapper: stays mounted inside viewport so Chrome/Android WebView never throttles audio */}
+      {/* Persistent YouTube Player Wrapper: stays non-occluded with non-zero 8-bit alpha (>= 4/255) so Chromium never throttles OOPIF currentTime updates */}
       <div
         className={
           showVideo
             ? stageMode === "split"
               ? "fixed z-[65] md:z-40 left-3 right-3 top-[calc(64px+env(safe-area-inset-top,0px))] h-[26vh] lg:h-auto md:left-[268px] md:right-4 lg:right-[43%] md:top-[calc(78px+var(--st-titlebar-h,0px))] md:bottom-[112px] flex items-center justify-center pointer-events-auto transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]"
               : "fixed z-[65] md:z-40 left-3 right-3 top-[calc(68px+env(safe-area-inset-top,0px))] bottom-[204px] md:left-[268px] md:right-4 xl:right-[332px] md:top-[calc(78px+var(--st-titlebar-h,0px))] md:bottom-[112px] flex items-center justify-center pointer-events-auto transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)]"
-            : "fixed bottom-4 right-4 w-[220px] h-[124px] opacity-[0.002] pointer-events-none z-0 overflow-hidden"
+            : "fixed bottom-1 right-1 w-[8px] h-[8px] opacity-[0.015] pointer-events-none z-[62] md:z-[35] overflow-hidden"
         }
       >
         <div
