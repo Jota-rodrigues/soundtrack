@@ -28,7 +28,8 @@ export async function GET(req: NextRequest) {
       track.title,
       track.artist,
       track.lyricsUrl,
-      track.durationSec
+      track.durationSec,
+      track.youtubeId
     );
     if (!fetched) {
       return NextResponse.json({ lyrics: null });

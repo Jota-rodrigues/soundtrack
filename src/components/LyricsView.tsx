@@ -338,7 +338,11 @@ export function LyricsView({
               <p className="text-xs font-medium text-[#F5F5F7]/80">
                 Fonte atual:{" "}
                 <strong className="text-white">
-                  {lyrics?.source === "letras.mus.br"
+                  {lyrics?.source === "youtube-cc"
+                    ? "YouTube (Legenda Oficial)"
+                    : lyrics?.source === "youtube-cc-aligned"
+                    ? "YouTube + Letra Alinhada"
+                    : lyrics?.source === "letras.mus.br"
                     ? "letras.mus.br"
                     : lyrics?.source === "lrclib"
                     ? "LRCLIB (Sincronizada)"
@@ -497,7 +501,13 @@ export function LyricsView({
             <div className="pt-8 pb-20 flex items-center gap-4 text-xs font-medium text-white/45">
               <span>
                 Letra fornecida por{" "}
-                {lyrics?.source === "letras.mus.br" ? "letras.mus.br" : lyrics?.source}
+                {lyrics?.source === "youtube-cc"
+                  ? "YouTube (Legenda Oficial)"
+                  : lyrics?.source === "youtube-cc-aligned"
+                  ? "YouTube + Letra Alinhada"
+                  : lyrics?.source === "letras.mus.br"
+                  ? "letras.mus.br"
+                  : lyrics?.source}
               </span>
               <button
                 type="button"

@@ -1,7 +1,7 @@
 import * as cheerio from "cheerio";
 
 export interface FetchedLyrics {
-  source: "lrclib" | "letras.mus.br" | "manual";
+  source: "youtube-cc" | "youtube-cc-aligned" | "lrclib" | "letras.mus.br" | "manual";
   sourceUrl?: string;
   plainLyrics: string;
   syncedLrc?: string | null;
@@ -359,12 +359,196 @@ export async function searchAndFetchLetrasMusBr(
   }
 }
 
+function decodeXmlEntities(str: string): string {
+  return (str || "")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&amp;/g, "&")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&apos;/g, "'")
+    .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)))
+    .replace(/&#x([0-9a-fA-F]+);/g, (_, n) => String.fromCharCode(parseInt(n, 16)));
+}
+
+function cleanCaptionLine(raw: string): string {
+  let s = decodeXmlEntities(raw || "");
+  s = s.replace(/<[^>]+>/g, "");
+  s = decodeXmlEntities(s);
+  s = s.replace(/[\u200B-\u200F\uFEFF\u2060]/g, "");
+  s = s.replace(/\r?\n/g, " ");
+  return s.replace(/\s+/g, " ").trim();
+}
+
+function formatLrcTimestamp(sec: number): string {
+  const clamped = Math.max(0, sec);
+  const mins = Math.floor(clamped / 60);
+  const secs = Math.floor(clamped % 60);
+  const cs = Math.floor((clamped - Math.floor(clamped)) * 100);
+  return `[${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}.${String(cs).padStart(2, "0")}]`;
+}
+
+function normCaptionLine(s: string): string {
+  return (s || "")
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-z0-9\u3040-\u30ff\u4e00-\u9faf\s]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function parseTimedTextXml(xml: string): Array<{ startSec: number; text: string }> {
+  const cues: Array<{ startSec: number; text: string }> = [];
+  if (!xml || !xml.includes("<")) return cues;
+
+  if (xml.includes("<p ")) {
+    const pRegex = /<p\s+([^>]*?)>([\s\S]*?)<\/p>/g;
+    let m: RegExpExecArray | null;
+    while ((m = pRegex.exec(xml)) !== null) {
+      const tMatch = m[1].match(/\bt="(\d+)"/);
+      if (!tMatch) continue;
+      const text = cleanCaptionLine(m[2]);
+      if (text) cues.push({ startSec: Number(tMatch[1]) / 1000, text });
+    }
+  }
+
+  if (cues.length === 0 && xml.includes("<text ")) {
+    const tRegex = /<text\s+([^>]*?)>([\s\S]*?)<\/text>/g;
+    let m: RegExpExecArray | null;
+    while ((m = tRegex.exec(xml)) !== null) {
+      const sMatch = m[1].match(/\bstart="([\d.]+)"/);
+      if (!sMatch) continue;
+      const text = cleanCaptionLine(m[2]);
+      if (text) cues.push({ startSec: Number(sMatch[1]), text });
+    }
+  }
+
+  cues.sort((a, b) => a.startSec - b.startSec);
+
+  const deduped: Array<{ startSec: number; lastSeenSec: number; text: string }> = [];
+  for (const cue of cues) {
+    const n = normCaptionLine(cue.text);
+    if (!n) continue;
+    const prev = deduped[deduped.length - 1];
+    if (prev && normCaptionLine(prev.text) === n && cue.startSec - prev.lastSeenSec < 6) {
+      prev.lastSeenSec = cue.startSec;
+      continue;
+    }
+    if (
+      prev &&
+      cue.startSec - prev.startSec < 1.2 &&
+      normCaptionLine(prev.text).startsWith(n) &&
+      n.length < normCaptionLine(prev.text).length
+    ) {
+      continue;
+    }
+    if (
+      prev &&
+      cue.startSec - prev.startSec < 0.8 &&
+      n.startsWith(normCaptionLine(prev.text)) &&
+      n.length > normCaptionLine(prev.text).length
+    ) {
+      prev.text = cue.text;
+      prev.lastSeenSec = cue.startSec;
+      continue;
+    }
+    deduped.push({ startSec: cue.startSec, lastSeenSec: cue.startSec, text: cue.text });
+  }
+
+  return deduped.map(({ startSec, text }) => ({ startSec, text }));
+}
+
+export async function fetchYouTubeManualLyrics(
+  youtubeId?: string | null,
+  title = "",
+  artist = ""
+): Promise<FetchedLyrics | null> {
+  if (!youtubeId || !/^[a-zA-Z0-9_-]{11}$/.test(youtubeId)) return null;
+
+  const isJapanese = /[\u3040-\u30ff\u4e00-\u9faf]/.test(title);
+  const isLaufey = /laufey/i.test(artist);
+
+  const clients = [
+    {
+      ua: "com.google.android.youtube/20.10.38 (Linux; U; Android 11) gzip",
+      client: {
+        clientName: "ANDROID",
+        clientVersion: "20.10.38",
+        hl: "pt",
+        gl: "BR",
+        androidSdkVersion: 30,
+      },
+    },
+    {
+      ua: "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
+      client: { clientName: "IOS", clientVersion: "20.10.4", hl: "pt", gl: "BR" },
+    },
+  ];
+
+  for (const cfg of clients) {
+    try {
+      const pRes = await fetch("https://www.youtube.com/youtubei/v1/player?prettyPrint=false", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "User-Agent": cfg.ua },
+        body: JSON.stringify({ context: { client: cfg.client }, videoId: youtubeId }),
+        cache: "no-store",
+      });
+      if (!pRes.ok) continue;
+      const pData = await pRes.json();
+      const capTracks = (pData?.captions?.playerCaptionsTracklistRenderer?.captionTracks ?? []) as Array<{
+        kind?: string;
+        languageCode?: string;
+        baseUrl?: string;
+      }>;
+      const manual = capTracks.filter((t) => t.kind !== "asr" && t.baseUrl);
+      if (manual.length === 0) continue;
+
+      const chosen = isJapanese
+        ? manual.find((m) => m.languageCode === "ja") ||
+          manual.find((m) => m.languageCode?.startsWith("ja")) ||
+          manual.find((m) => m.languageCode === "en")
+        : isLaufey
+        ? manual.find((m) => m.languageCode === "en") ||
+          manual.find((m) => m.languageCode?.startsWith("en"))
+        : manual.find((m) => m.languageCode === "pt-BR") ||
+          manual.find((m) => m.languageCode === "pt") ||
+          manual.find((m) => m.languageCode?.startsWith("pt"));
+
+      if (!chosen?.baseUrl) continue;
+      const tRes = await fetch(chosen.baseUrl, {
+        headers: { "User-Agent": "Mozilla/5.0" },
+        cache: "no-store",
+      });
+      if (!tRes.ok) continue;
+      const xml = await tRes.text();
+      const cues = parseTimedTextXml(xml);
+      if (cues.length >= 6) {
+        return {
+          source: "youtube-cc",
+          plainLyrics: cues.map((c) => c.text).join("\n"),
+          syncedLrc: cues.map((c) => `${formatLrcTimestamp(c.startSec)} ${c.text}`).join("\n"),
+        };
+      }
+    } catch {
+      // try next client
+    }
+  }
+  return null;
+}
+
 export async function fetchLyricsCascade(
   title: string,
   artist: string,
   customUrl?: string | null,
-  durationSec?: number
+  durationSec?: number,
+  youtubeId?: string | null
 ): Promise<FetchedLyrics | null> {
+  if (youtubeId) {
+    const fromYtCc = await fetchYouTubeManualLyrics(youtubeId, title, artist);
+    if (fromYtCc) return fromYtCc;
+  }
+
   if (customUrl && customUrl.includes("letras.mus.br")) {
     const fromCustom = await fetchLyricsFromLetrasUrl(customUrl);
     if (fromCustom) return fromCustom;
