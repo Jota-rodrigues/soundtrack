@@ -79,6 +79,7 @@ export function MainWorkspace({
 }) {
   const {
     tracks,
+    featuredTracks,
     playlists,
     currentTrack,
     isPlaying,
@@ -1475,12 +1476,12 @@ export function MainWorkspace({
               </div>
             </motion.section>
 
-            {/* Curated Shelf: 3D Album Art Tiles */}
+            {/* Most-Played Shelf: 3D Album Art Tiles */}
             <section>
               <div className="flex items-baseline justify-between mb-4">
                 <div>
                   <p className="text-[11px] uppercase tracking-[0.14em] font-semibold text-[#8A8A93]">
-                    Seleção Editorial
+                    Mais Ouvidos por Você
                   </p>
                   <h2 className="text-[21px] font-bold tracking-[-0.025em] text-[#F5F5F7] mt-0.5">
                     Álbuns & Singles em Destaque
@@ -1489,16 +1490,16 @@ export function MainWorkspace({
               </div>
 
               <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4">
-                {tracks.slice(0, 6).map((t) => {
+                {featuredTracks.map((t) => {
                   const active = currentTrack?.id === t.id;
                   return (
                     <div
                       key={t.id}
-                      onClick={() => playTrack(t, tracks)}
+                      onClick={() => playTrack(t, featuredTracks)}
                       onContextMenu={(e) =>
                         openTrackContextMenu(e, t, {
-                          list: tracks,
-                          sourceName: "Catálogo",
+                          list: featuredTracks,
+                          sourceName: "Mais Ouvidos",
                         })
                       }
                       className="group cursor-pointer space-y-2.5"

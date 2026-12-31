@@ -8,7 +8,7 @@ const {
   nativeImage,
   shell,
 } = require("electron");
-const { spawn } = require("node:child_process");
+const { execFileSync, spawn } = require("node:child_process");
 const fs = require("node:fs");
 const http = require("node:http");
 const net = require("node:net");
@@ -385,16 +385,17 @@ function stopBackendServer() {
   serverProcess = null;
   try {
     if (process.platform === "win32" && proc.pid) {
-      spawn("taskkill", ["/pid", String(proc.pid), "/T", "/F"], {
+      execFileSync("taskkill", ["/pid", String(proc.pid), "/T", "/F"], {
         stdio: "ignore",
         windowsHide: true,
+        timeout: 3000,
       });
     } else {
-      proc.kill("SIGTERM");
+      proc.kill("SIGKILL");
     }
   } catch {
     try {
-      proc.kill();
+      proc.kill("SIGKILL");
     } catch {
       // ignore
     }
@@ -402,7 +403,9 @@ function stopBackendServer() {
 }
 
 function quitApplication() {
+  if (isQuitting) return;
   isQuitting = true;
+  globalShortcut.unregisterAll();
   if (mainWindow && !mainWindow.isDestroyed()) {
     try {
       mainWindow.webContents.setAudioMuted(true);
@@ -429,6 +432,9 @@ function quitApplication() {
   }
   mainWindow = null;
   app.quit();
+  setTimeout(() => {
+    app.exit(0);
+  }, 150).unref();
 }
 
 function isAllowedExternalUrl(url) {

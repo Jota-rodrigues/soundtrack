@@ -216,11 +216,12 @@ export function DeviceConnectMenu({
               <button
                 key={device.deviceId}
                 type="button"
-                onClick={() => {
+                onClick={(e) => {
+                  e.stopPropagation();
                   transferPlaybackToDevice(device.deviceId);
                   onClose();
                 }}
-                className="w-full flex items-center gap-3 px-3 py-2.5 rounded-[14px] bg-white/[0.04] hover:bg-white/[0.09] ring-1 ring-white/[0.07] hover:ring-emerald-400/35 text-left transition-all cursor-pointer group"
+                className="w-full flex items-center gap-3 px-3 py-2.5 rounded-[14px] bg-white/[0.04] hover:bg-white/[0.09] active:bg-white/[0.14] ring-1 ring-white/[0.07] hover:ring-emerald-400/35 text-left transition-all cursor-pointer touch-manipulation group"
               >
                 <div className="w-9 h-9 rounded-xl bg-white/[0.06] group-hover:bg-emerald-500/15 text-[#F5F5F7]/85 group-hover:text-emerald-300 flex items-center justify-center shrink-0 transition-colors">
                   <DeviceIcon platform={device.platform} className="w-4 h-4" />

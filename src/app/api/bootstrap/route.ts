@@ -192,12 +192,30 @@ export async function GET() {
     }
     await seedPromise;
 
-    const [tracks, playlists] = await Promise.all([
+    const [tracks, playlists, playGroups] = await Promise.all([
       prisma.track.findMany({ orderBy: { createdAt: "asc" } }),
       fetchAllSerializedPlaylists(),
+      prisma.playEvent
+        .groupBy({
+          by: ["trackId"],
+          _count: { _all: true },
+          _sum: { listenedSec: true },
+        })
+        .catch(() => []),
     ]);
 
-    return NextResponse.json({ tracks, playlists });
+    const trackIdSet = new Set(tracks.map((t) => t.id));
+    const featuredTrackIds = [...playGroups]
+      .filter((g) => trackIdSet.has(g.trackId))
+      .sort(
+        (a, b) =>
+          (b._count?._all ?? 0) - (a._count?._all ?? 0) ||
+          (b._sum?.listenedSec ?? 0) - (a._sum?.listenedSec ?? 0)
+      )
+      .slice(0, 6)
+      .map((g) => g.trackId);
+
+    return NextResponse.json({ tracks, playlists, featuredTrackIds });
   } catch (error) {
     console.error("Bootstrap error:", error);
     return NextResponse.json({ error: "Erro ao inicializar catálogo" }, { status: 500 });

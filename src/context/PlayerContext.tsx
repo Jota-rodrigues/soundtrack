@@ -129,6 +129,7 @@ function toQueueEntries(items: TrackItem[]): QueueEntry[] {
 
 interface PlayerContextValue {
   tracks: TrackItem[];
+  featuredTracks: TrackItem[];
   playlists: PlaylistItem[];
   setTracks: React.Dispatch<React.SetStateAction<TrackItem[]>>;
   setPlaylists: React.Dispatch<React.SetStateAction<PlaylistItem[]>>;
@@ -245,6 +246,7 @@ const PlayerContext = createContext<PlayerContextValue | null>(null);
 
 export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const [tracks, setTracks] = useState<TrackItem[]>([]);
+  const [featuredTrackIds, setFeaturedTrackIds] = useState<string[]>([]);
   const [playlists, setPlaylists] = useState<PlaylistItem[]>([]);
   const [currentTrack, setCurrentTrack] = useState<TrackItem | null>(null);
   const [queueEntries, setQueueEntries] = useState<QueueEntry[]>([]);
@@ -299,7 +301,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const peerDisconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const audioOutputChangedAtRef = useRef<number>(0);
   const audioOutputLockUntilRef = useRef<number>(0);
-  const lastTransferSeqRef = useRef<number>(-1);
+  const lastTransferSeqByDeviceRef = useRef<Map<string, number>>(new Map());
   const liveSyncReceivedRef = useRef<boolean>(false);
   const lastRemoteSeqByDeviceRef = useRef<Map<string, number>>(new Map());
   const cloudPersistTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -388,6 +390,29 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     audioOutputDeviceName,
     audioOutputPlatform,
   ]);
+
+  const featuredTracks = useMemo<TrackItem[]>(() => {
+    if (tracks.length === 0) return [];
+    const byId = new Map(tracks.map((t) => [t.id, t]));
+    const picked: TrackItem[] = [];
+    const seen = new Set<string>();
+    for (const id of featuredTrackIds) {
+      const t = byId.get(id);
+      if (t && !seen.has(t.id)) {
+        seen.add(t.id);
+        picked.push(t);
+      }
+      if (picked.length >= 6) break;
+    }
+    for (const t of tracks) {
+      if (picked.length >= 6) break;
+      if (!seen.has(t.id)) {
+        seen.add(t.id);
+        picked.push(t);
+      }
+    }
+    return picked;
+  }, [tracks, featuredTrackIds]);
 
   const showToast = useCallback((msg: string) => {
     setToastMessage(msg);
@@ -960,6 +985,9 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         const catalogTracks: TrackItem[] = Array.isArray(data.tracks) ? data.tracks : [];
         if (catalogTracks.length > 0) {
           setTracks(catalogTracks);
+        }
+        if (Array.isArray(data.featuredTrackIds)) {
+          setFeaturedTrackIds(data.featuredTrackIds as string[]);
         }
 
         const cloudSession = cloudData?.session;
@@ -2340,7 +2368,6 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       const nowMs = Date.now();
       audioOutputChangedAtRef.current = nowMs;
       audioOutputLockUntilRef.current = nowMs + 5000;
-      lastTransferSeqRef.current = syncSeqRef.current + 1;
 
       if (targetDeviceId === identity.deviceId) {
         // Pull audio output TO this device
@@ -2370,7 +2397,31 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
             );
           } else if (wasPlaying) {
             resumeSeekSecRef.current = pos > 1 ? pos : 0;
-            loadAndPlayVideo(track.youtubeId, Math.floor(pos));
+            const player = playerRef.current;
+            const ready = playerReadyRef.current;
+            const state = player?.getPlayerState?.();
+            if (
+              player &&
+              ready &&
+              loadedVideoIdRef.current === track.youtubeId &&
+              state !== undefined &&
+              state !== -1
+            ) {
+              try {
+                cancelVolumeFade();
+                intentionalPauseRef.current = false;
+                setIsBuffering(true);
+                player.setVolume(isMutedRef.current ? 0 : volumeRef.current);
+                if (isMutedRef.current) player.mute();
+                else player.unMute();
+                player.seekTo(Math.floor(pos), true);
+                player.playVideo();
+              } catch {
+                loadAndPlayVideo(track.youtubeId, Math.floor(pos));
+              }
+            } else {
+              loadAndPlayVideo(track.youtubeId, Math.floor(pos));
+            }
           } else {
             resumeSeekSecRef.current = pos;
             if (playerRef.current && playerReadyRef.current) {
@@ -3028,10 +3079,12 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     let targetOutputPlatform = rawTargetOutputPlatform;
 
     if (payload.reason === "device_transfer") {
-      if (payload.seq <= lastTransferSeqRef.current) {
+      const prevTransferSeq =
+        lastTransferSeqByDeviceRef.current.get(payload.deviceId) ?? -1;
+      if (payload.seq <= prevTransferSeq) {
         return;
       }
-      lastTransferSeqRef.current = payload.seq;
+      lastTransferSeqByDeviceRef.current.set(payload.deviceId, payload.seq);
       audioOutputChangedAtRef.current = nowMs;
       audioOutputLockUntilRef.current = nowMs + 5000;
     } else if (rawTargetOutputId !== currentOutputId) {
@@ -3179,6 +3232,10 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
     // REMOTE CONTROL MODE: Another device owns audio output — silence local YT player & native ExoPlayer
     if (!shouldPlayLocally) {
+      if (cloudPersistTimerRef.current) {
+        clearTimeout(cloudPersistTimerRef.current);
+        cloudPersistTimerRef.current = null;
+      }
       cancelVolumeFade();
       intentionalPauseRef.current = true;
       isSwitchingVideoRef.current = false;
@@ -3693,6 +3750,26 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   }, [currentTrack, isPlaying, togglePlay, nextTrack, prevTrack, seekTo]);
 
   useEffect(() => {
+    const refreshFeatured = () => {
+      fetch(`/api/stats?range=all&t=${Date.now()}`)
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => {
+          if (Array.isArray(d?.topTracks)) {
+            const ids = (d.topTracks as Array<{ track?: { id?: string } }>)
+              .map((item) => item?.track?.id)
+              .filter((id): id is string => Boolean(id));
+            if (ids.length > 0) {
+              setFeaturedTrackIds(ids.slice(0, 6));
+            }
+          }
+        })
+        .catch(() => {});
+    };
+    window.addEventListener("st-stats-updated", refreshFeatured);
+    return () => window.removeEventListener("st-stats-updated", refreshFeatured);
+  }, []);
+
+  useEffect(() => {
     if (
       typeof navigator === "undefined" ||
       !("mediaSession" in navigator) ||
@@ -3757,6 +3834,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     <PlayerContext.Provider
       value={{
         tracks,
+        featuredTracks,
         playlists,
         setTracks,
         setPlaylists,
